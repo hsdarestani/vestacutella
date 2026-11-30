@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Vesta Shopino Egress Relay (signed, encrypted)
  * Description: Narrow HMAC-authorized forwarding of the owner's Shopino tracking requests from the existing Iran-hosted store.
- * Version: 1.0.0
+ * Version: 1.0.1
  */
 if (!defined('ABSPATH')) exit;
 
@@ -41,7 +41,8 @@ function vesta_shr_unpack(array $payload) {
 
 function vesta_shr_upstream(array $data) {
     $action = isset($data['action']) ? (string) $data['action'] : '';
-    $root = 'https://api.shopino.app/api/v1/shop-panel/shops/7944/order-shippings/';
+    // Shopino's order endpoint now responds on api-go (origin probe 2026-11-30).
+    $root = 'https://api-go.shopino.app/api/v1/shop-panel/shops/7944/order-shippings/';
     $method = 'GET';
     $url = '';
     $body = null;
