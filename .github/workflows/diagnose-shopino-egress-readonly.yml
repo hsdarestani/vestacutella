@@ -1,7 +1,7 @@
 name: Diagnose Shopino API egress from Vesta origin read-only
 on:
   push:
-    branches: [main]
+    branches: [main, ops/shopino-origin-diagnostic-20261130]
     paths:
       - '.github/workflows/diagnose-shopino-egress-readonly.yml'
   workflow_dispatch:
@@ -52,3 +52,28 @@ jobs:
             docker exec vc-vesta sh -c "curl -sS -m 15 -o /dev/null -w 'SHOPINO_CONTAINER_HTTP=%{http_code}\\nCONTENT_TYPE=%{content_type}\\n' 'https://api.shopino.app/api/v1/shop-panel/shops/7944/order-shippings/?page=1&page_size=1'" || true
             test -d /srv/vestacutella/runtime/vesta/wp-content/mu-plugins && echo MU_PLUGINS_PATH=present
             docker exec vc-vesta sh -c "ls /var/www/html/wp-content/plugins | grep -E 'vesta-bot-bridge' || true"
+
+            echo 'ORIGIN_LOCAL_HTTP:'
+            curl --noproxy '*' -ksS --connect-timeout 5 --max-time 10 --resolve 'vesta-cosmetics.ir:443:127.0.0.1' -o /dev/null -w 'LOCAL_SITE_HTTP=%{http_code}\n' 'https://vesta-cosmetics.ir/' || true
+            echo 'CONTAINER_STATUS:'
+            docker inspect --format 'STATUS={{.State.Status}} RESTARTS={{.RestartCount}} OOM={{.State.OOMKilled}}' vc-vesta
+            echo 'RECENT_PHP_ERROR_CLASSIFICATIONS:'
+            docker logs --since 30m vc-vesta 2>&1 | python3 -c 'import sys,re,collections; c=collections.Counter(); patterns={"php_fatal":r"PHP Fatal error|Uncaught (Error|Exception)","memory":r"Allowed memory size|out of memory","shopino":r"vesta.shopino.relay|Shopino upstream|Shopino returned","gateway":r"upstream.*(closed|reset|timed out)| 502 ","timeout":r"Maximum execution time|timed out","sodium":r"sodium_crypto"}; [(c.update([k])) for line in sys.stdin for k,p in patterns.items() if re.search(p,line,re.I)]; print(dict(c))'
+            echo 'WP_HTTP_PROBE:'
+            docker exec -i vc-vesta php -d display_errors=0 <<'PHP'
+            <?php
+            error_reporting(0);
+            $_SERVER['HTTP_HOST']='vesta-cosmetics.ir';
+            $_SERVER['SERVER_NAME']='vesta-cosmetics.ir';
+            $_SERVER['HTTPS']='on';
+            $_SERVER['SERVER_PORT']='443';
+            $_SERVER['REQUEST_URI']='/';
+            require '/var/www/html/wp-load.php';
+            echo 'PLUGIN_ACTIVE='.(function_exists('vesta_shr_upstream')?'yes':'no').PHP_EOL;
+            $r=wp_remote_get('https://api.shopino.app/api/v1/shop-panel/shops/7944/order-shippings/?page=1&page_size=1',['timeout'=>15,'redirection'=>0,'sslverify'=>true,'headers'=>['Accept'=>'application/json','Origin'=>'https://panel.shopino.app','Referer'=>'https://panel.shopino.app/']]);
+            if(is_wp_error($r)){echo 'WP_HTTP_ERROR_CODE='.$r->get_error_code().PHP_EOL; exit;}
+            $b=wp_remote_retrieve_body($r);
+            echo 'WP_UPSTREAM_STATUS='.wp_remote_retrieve_response_code($r).PHP_EOL;
+            echo 'WP_UPSTREAM_JSON='.(is_array(json_decode($b,true))?'yes':'no').PHP_EOL;
+            echo 'WP_UPSTREAM_VPN_BLOCK='.(strpos($b,'VPN را خاموش کنید')!==false?'yes':'no').PHP_EOL;
+            PHP
