@@ -1,4 +1,4 @@
-name: Deploy Vesta all active sale offers and Black Friday badges
+name: Deploy Vesta daily deals and native sale badges
 on:
   push:
     branches: [main]
@@ -40,8 +40,12 @@ jobs:
           set -euo pipefail
           curl -LfsS --max-time 60 https://vesta-cosmetics.ir/off-40/ -o /tmp/vesta-off-40-page.html
           grep -q 'data-vc-offer="all-sale"' /tmp/vesta-off-40-page.html
-          grep -q 'vesta-bf-badge-css' /tmp/vesta-off-40-page.html
-          grep -q 'vesta-bf-badge-js' /tmp/vesta-off-40-page.html
+          grep -q 'VESTA DAILY DEALS' /tmp/vesta-off-40-page.html
+          grep -q 'تخفیفات روزانه' /tmp/vesta-off-40-page.html
+          if grep -Eq 'vesta-bf-badge-(css|js)|vc-vesta-bf-number|جمعه سیاه|VESTA BLACK FRIDAY' /tmp/vesta-off-40-page.html; then
+            echo "STALE_BLACK_FRIDAY_CONTENT"
+            exit 69
+          fi
           if grep -q 'vc-offer-heading' /tmp/vesta-off-40-page.html; then
             echo "STALE_HEADING_DETECTED on canonical public URL"
             exit 68

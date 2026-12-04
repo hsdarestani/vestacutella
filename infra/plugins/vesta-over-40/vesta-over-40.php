@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name: Vesta Automatic Black Friday Deals
- * Description: Live, paginated all-sale listing and dynamic Woodmart Black Friday product badges.
- * Version: 1.2.0
+ * Plugin Name: Vesta Daily Deals
+ * Description: Live, paginated all-sale listing and native Woodmart product badges.
+ * Version: 1.2.1
  * Requires PHP: 7.4
  */
 defined('ABSPATH') || exit;
@@ -137,14 +137,14 @@ function vc_vesta_offers_shortcode() {
     echo '<div class="vc-offer-hero">';
     echo '<div class="vc-offer-hero-copy">';
     echo '<div class="vc-offer-eyebrow"><span class="vc-offer-live-dot" aria-hidden="true"></span>پیشنهادهای ویژه وستا</div>';
-    echo '<p class="vc-offer-english" lang="en" dir="ltr">VESTA BLACK FRIDAY</p>';
-    echo '<h1>جمعه سیاه وستا<span class="vc-offer-hero-spark" aria-hidden="true">✦</span></h1>';
+    echo '<p class="vc-offer-english" lang="en" dir="ltr">VESTA DAILY DEALS</p>';
+    echo '<h1>تخفیفات روزانه<span class="vc-offer-hero-spark" aria-hidden="true">✦</span></h1>';
     echo '<p class="vc-offer-hero-description">هر محصولی که تخفیف فعال داشته باشه، اینجا منتظرته! از تخفیف‌های کوچیک تا پیشنهادهای حسابی جذاب.</p>';
     echo '<div class="vc-offer-hero-actions"><a class="vc-offer-primary-link" href="#vc-vesta-deals">دیدن محصولات تخفیف‌دار <span aria-hidden="true">←</span></a><span class="vc-offer-hero-footnote">تخفیف‌ها خودکار به‌روز می‌شن</span></div>';
     echo '</div>';
-    echo '<div class="vc-offer-hero-visual" aria-hidden="true"><span class="vc-offer-hero-orbit"></span><img src="' . esc_url(home_url('/wp-content/uploads/2026/11/IMG_3921-1.png')) . '" alt="" width="250" height="250" loading="lazy" decoding="async">';
+    echo '<div class="vc-offer-hero-visual" aria-hidden="true"><span class="vc-offer-hero-orbit"></span><span class="vc-offer-daily-symbol">%</span>';
     if ($highest > 0) {
-        echo '<strong class="vc-offer-art-number">' . esc_html($highest_text) . '</strong>';
+        echo '<strong class="vc-offer-art-number">-' . esc_html($highest_text) . '%</strong>';
     }
     echo '</div>';
     echo '</div>';
@@ -153,7 +153,7 @@ function vc_vesta_offers_shortcode() {
     echo '<div class="vc-offer-benefit"><span class="vc-offer-benefit-icon" aria-hidden="true">٪</span><div><strong>تخفیف‌های واقعی</strong><small>بر اساس قیمت فعلی محصولات</small></div></div>';
     echo '<div class="vc-offer-benefit"><span class="vc-offer-benefit-icon" aria-hidden="true">↻</span><div><strong>همیشه به‌روز</strong><small>بدون نیاز به ثبت دستی محصولات</small></div></div>';
     echo '</div>';
-    echo '<div class="vc-offer-list-title" id="vc-vesta-deals"><div><span class="vc-offer-list-kicker">SPECIAL OFFERS / VESTA</span><h2>همه تخفیف‌های جمعه سیاه</h2><p>پیشنهادها رو از بیشترین درصد تخفیف ببین.</p></div><span class="vc-offer-count-chip">' . esc_html($sale_count) . ' محصول</span></div>';
+    echo '<div class="vc-offer-list-title" id="vc-vesta-deals"><div><span class="vc-offer-list-kicker">SPECIAL OFFERS / VESTA</span><h2>همه تخفیفات روزانه</h2><p>پیشنهادها رو از بیشترین درصد تخفیف ببین.</p></div><span class="vc-offer-count-chip">' . esc_html($sale_count) . ' محصول</span></div>';
     if ($ids) {
         // Use native WooCommerce / Woodmart cards with their stock and variation actions.
         $loop = new WP_Query(array(
@@ -229,8 +229,8 @@ add_action('wp_head', function () {
     .vc-offer-hero-footnote{font-size:12px;color:#e8bfc9;}
     .vc-offer-hero-visual{position:relative;display:flex;align-items:center;justify-content:center;min-height:245px;align-self:center;}
     .vc-offer-hero-orbit{position:absolute;width:85%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,rgba(253,71,91,.27),transparent 65%);filter:blur(9px);}
-    .vc-offer-hero-visual img{position:relative;display:block;max-width:min(250px,100%);width:100%;height:auto;filter:drop-shadow(0 12px 22px rgba(0,0,0,.28));transform:rotate(-7deg);}
-    .vc-offer-art-number{position:absolute;bottom:17%;left:19%;color:#fff;text-shadow:0 2px 5px rgba(0,0,0,.45);font-family:Arial,sans-serif;font-size:clamp(28px,4.2vw,53px);line-height:1;font-weight:900;transform:rotate(-7deg);}
+    .vc-offer-daily-symbol{position:relative;display:grid;place-items:center;width:min(230px,85%);aspect-ratio:1;border-radius:32px;background:linear-gradient(140deg,#f65c75,#c51f44);border:1px solid #ff9aab;color:#fff;font:900 clamp(60px,8vw,100px)/1 Arial,sans-serif;box-shadow:0 12px 32px #11070b66;transform:rotate(-7deg);padding-bottom:30px;box-sizing:border-box;}
+    .vc-offer-art-number{position:absolute;bottom:12%;left:50%;color:#fff;text-shadow:0 2px 5px rgba(0,0,0,.45);font-family:Arial,sans-serif;font-size:clamp(28px,4.2vw,53px);line-height:1;font-weight:900;transform:translateX(-50%) rotate(-7deg);}
     .vc-offer-benefits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:19px 0 49px;}
     .vc-offer-benefit{display:flex;gap:12px;align-items:center;border-radius:16px;border:1px solid #f0e4e7;padding:17px 21px;background:#fff;box-shadow:0 5px 17px rgba(31,17,23,.03);}
     .vc-offer-benefit-icon{display:flex;align-items:center;justify-content:center;width:41px;height:41px;flex:0 0 41px;border-radius:13px;background:#fff0f1;color:#dc2545;font-size:21px;font-weight:900;}
@@ -268,7 +268,7 @@ add_action('wp_head', function () {
       .vc-offer-hero-actions{gap:13px;}
       .vc-offer-primary-link{min-height:43px;padding:0 16px;}
       .vc-offer-hero-visual{min-height:125px;max-height:155px;margin:0 auto;max-width:170px;overflow:visible;}
-      .vc-offer-hero-visual img{max-width:165px;}
+      .vc-offer-daily-symbol{width:125px;font-size:52px;padding-bottom:20px;}
       .vc-offer-art-number{font-size:32px;}
       .vc-offer-benefits{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0 33px;}
       .vc-offer-benefit{padding:11px 9px;gap:8px;border-radius:12px;}
@@ -292,140 +292,6 @@ add_action('wp_head', function () {
     <?php
     echo '</style>';
 }, 20);
-
-
-/**
- * Preserve Woodmart's live sale percentage as the source of truth. The original
- * label stays intact when JavaScript is disabled; on the frontend, only its
- * visual representation becomes the requested Black Friday PNG plus the number.
- * No prices, Woo product metadata or category assignments are modified.
- */
-add_action('wp_head', function () {
-    if (is_admin()) {
-        return;
-    }
-    ?>
-    <style id="vesta-bf-badge-css">
-    .product-labels .onsale.product-label.vc-vesta-bf-badge {
-        width: 70px !important;
-        height: 64px !important;
-        min-width: 70px !important;
-        min-height: 64px !important;
-        max-width: none !important;
-        border: 0 !important;
-        border-radius: 0 !important;
-        box-shadow: none !important;
-        background-color: transparent !important;
-        background-image: url("https://vesta-cosmetics.ir/wp-content/uploads/2026/11/IMG_3921-1.png") !important;
-        background-repeat: no-repeat !important;
-        background-position: center center !important;
-        background-size: contain !important;
-        display: flex !important;
-        flex-direction: row !important;
-        align-items: flex-end !important;
-        justify-content: flex-start !important;
-        box-sizing: border-box !important;
-        padding: 0 !important;
-        margin: 0 !important;
-        color: #fff !important;
-        font-size: 0 !important;
-        font-weight: 900 !important;
-        line-height: 1 !important;
-        white-space: nowrap !important;
-        text-align: left !important;
-        direction: ltr !important;
-        text-shadow: 0 1px 2px rgba(0,0,0,.35) !important;
-        letter-spacing: -1px !important;
-        position: relative;
-        z-index: 2;
-    }
-    .product-labels .onsale.product-label.vc-vesta-bf-badge .vc-vesta-bf-number {
-        position: absolute !important;
-        left: 16% !important;
-        top: 63% !important;
-        width: 43% !important;
-        height: 24% !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        padding: 0 !important;
-        margin: 0 !important;
-        font-family: Arial, sans-serif !important;
-        font-size: 24px !important;
-        font-weight: 900 !important;
-        line-height: 1 !important;
-        letter-spacing: -0.9px !important;
-        color: #fff !important;
-        direction: ltr !important;
-        text-shadow: 0 1px 2px rgba(0,0,0,.32) !important;
-        transform: none !important;
-    }
-    @media (max-width: 767px) {
-        .product-labels .onsale.product-label.vc-vesta-bf-badge .vc-vesta-bf-number {
-            font-size: 19px !important;
-        }
-        .product-labels .onsale.product-label.vc-vesta-bf-badge {
-            width: 56px !important;
-            height: 51px !important;
-            min-width: 56px !important;
-            min-height: 51px !important;
-            padding: 0 !important;
-            font-size: 0 !important;
-        }
-    }
-    </style>
-    <?php
-}, 20);
-
-add_action('wp_footer', function () {
-    if (is_admin()) {
-        return;
-    }
-    ?>
-    <script id="vesta-bf-badge-js">
-    (function () {
-        "use strict";
-        var selector = ".product-labels .onsale.product-label";
-        function decorate(label) {
-            if (!label || !label.textContent || label.classList.contains("vc-vesta-bf-badge")) return;
-            var raw = label.textContent.replace(/[\s\u200e\u200f\u061c]/g, "");
-            var match = raw.match(/^[\u002d\u2212\u2013]?([0-9\u06f0-\u06f9\u0660-\u0669]{1,3})[%\u066a]$/);
-            if (!match) return;
-            var digits = match[1];
-            label.textContent = "";
-            var number = document.createElement("span");
-            number.className = "vc-vesta-bf-number";
-            number.textContent = digits;
-            label.appendChild(number);
-            label.classList.add("vc-vesta-bf-badge");
-            label.setAttribute("aria-label", "تخفیف " + digits + " درصد");
-        }
-        function scan(root) {
-            if (!root || (root.nodeType !== 1 && root.nodeType !== 9)) return;
-            if (root.matches && root.matches(selector)) decorate(root);
-            if (root.querySelectorAll) {
-                var labels = root.querySelectorAll(selector);
-                for (var i = 0; i < labels.length; i++) decorate(labels[i]);
-            }
-        }
-        scan(document);
-        if (typeof MutationObserver !== "function" || !document.body) return;
-        new MutationObserver(function (changes) {
-            for (var i = 0; i < changes.length; i++) {
-                var mutation = changes[i];
-                if (mutation.target && mutation.target.nodeType === 1 &&
-                    mutation.target.matches && mutation.target.matches(selector)) {
-                    decorate(mutation.target);
-                }
-                for (var j = 0; j < mutation.addedNodes.length; j++) {
-                    scan(mutation.addedNodes[j]);
-                }
-            }
-        }).observe(document.body, {subtree: true, childList: true});
-    })();
-    </script>
-    <?php
-}, 30);
 
 
 /**
