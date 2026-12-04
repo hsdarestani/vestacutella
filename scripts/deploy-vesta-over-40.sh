@@ -24,6 +24,10 @@ fi
 changed=no
 page_created=no
 page_title_changed=no
+reload_web_php() {
+  docker exec vc-vesta apache2ctl configtest
+  docker exec vc-vesta apache2ctl graceful
+}
 rollback() {
   code=${1:-$?}
   trap - EXIT
@@ -39,6 +43,7 @@ rollback() {
         if ($p && function_exists("rocket_clean_post")) rocket_clean_post($p->ID);
       ' < "$BACKUP/previous-page-title.txt" || true
     fi
+    reload_web_php || true
     if [[ "$page_created" == yes ]]; then
       docker exec vc-vesta php -r '
         require "/var/www/html/wp-load.php";
@@ -46,6 +51,10 @@ rollback() {
         if ($p && trim($p->post_content) === "[vc_vesta_over_40]") wp_delete_post($p->ID, true);
       ' || true
     fi
+    docker exec vc-vesta php -r '
+      require "/var/www/html/wp-load.php";
+      if (function_exists("rocket_clean_domain")) rocket_clean_domain();
+    ' || true
   fi
   exit "$code"
 }
@@ -61,6 +70,9 @@ docker exec vc-vesta php -r '
   if (vc_vesta_offers_discount_pct(100, 99) <= 0) exit(43);
   if (vc_vesta_offers_discount_pct(100, 100) != 0) exit(44);
   if (vc_vesta_offers_discount_pct(0, 0) != 0) exit(45);
+  $source=(new ReflectionFunction("vc_vesta_offers_shortcode"))->getFileName();
+  $code=file_get_contents($source);
+  if (strpos($code,"VESTA DAILY DEALS")===false || strpos($code,"vesta-bf-badge-css")!==false) exit(46);
   echo "SHORTCODE_AND_ANY_ACTIVE_SALE_OK\n";
 '
 page_result=$(docker exec vc-vesta php -r '
@@ -104,6 +116,9 @@ if [[ "$page_result" == existing:* ]]; then
   fi
 fi
 
+# Gracefully reload only Vesta's Apache/PHP workers, not its container or database.
+# The web SAPI may retain an old OPcache entry even though CLI sees the new file.
+reload_web_php
 # Clear public page caches so old graphical badges do not persist; no session or object cache flush.
 docker exec vc-vesta php -r '
   $_SERVER["HTTP_HOST"]="vesta-cosmetics.ir";
@@ -146,6 +161,12 @@ for n in $(seq 1 15); do
      grep -q 'تخفیفات روزانه' "$tmp" && \
      ! grep -Eq 'vesta-bf-badge-(css|js)|vc-vesta-bf-number|جمعه سیاه|VESTA BLACK FRIDAY' "$tmp"; then fresh=yes;break;fi
   echo "STALE_OFFERS_HTML attempt=$n"
+  if [[ "$n" == 1 ]]; then
+    curl --noproxy '*' -kLsS --max-time 40 --resolve vesta-cosmetics.ir:443:127.0.0.1 "https://vesta-cosmetics.ir/off-40/?vc_deploy_check=$(date +%s)" -o "$tmp.probe"
+    echo "UNCACHED_PROBE_MARKERS"
+    grep -Eo 'VESTA DAILY DEALS|تخفیفات روزانه|جمعه سیاه|VESTA BLACK FRIDAY|vesta-bf-badge-(css|js)' "$tmp.probe" | sort | uniq -c || true
+    rm -f "$tmp.probe"
+  fi
   grep -Eo 'VESTA DAILY DEALS|تخفیفات روزانه|جمعه سیاه|VESTA BLACK FRIDAY|vesta-bf-badge-(css|js)|vc-vesta-bf-number' "$tmp" | sort | uniq -c || true
   sleep 3
 done
