@@ -3,6 +3,26 @@ set -euo pipefail
 echo "AUDIT_UTC=$(date -u +%FT%TZ)"
 echo "CRON_STATE=$(systemctl is-active cron || true)"
 echo "TUNNEL_BEFORE=$(systemctl is-active vesta-telegram-strato-tunnel || true)"
+GW="$(docker inspect vc-vesta -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')"
+CIP="$(docker inspect vc-vesta -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
+echo "DOCKER gateway=$GW ip=$CIP"
+ss -ltn '( sport = :11443 )' | head -3
+echo "=== Tunnel service log (transport errors only) ==="
+journalctl -u vesta-telegram-strato-tunnel --since '30 minutes ago' --no-pager | grep -Ei 'connection refused|timed out|connect failed|permission denied|could not resolve|address already in use|network is unreachable|host key|broken pipe' | tail -12 || true
+MU=/srv/vestacutella/runtime/vesta/wp-content/mu-plugins/30-vesta-telegram-strato-egress.php
+if [[ -f "$MU" ]];then
+ echo "EGRESS_MU_PRESENT=yes"
+ grep -oE 'api\.telegram\.org:443:[0-9.]+:11443' "$MU" | sort -u || true
+else echo "EGRESS_MU_PRESENT=no";fi
+docker exec -e TUNNEL_GATEWAY="$GW" -i vc-vesta php -d display_errors=0 <<'PHP'
+<?php
+$h=curl_init('https://api.telegram.org/');
+curl_setopt_array($h,[CURLOPT_CONNECT_TO=>['api.telegram.org:443:'.getenv('TUNNEL_GATEWAY').':11443'],CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>10]);
+curl_exec($h);
+echo 'RAW_TUNNEL_HTTP='.curl_getinfo($h,CURLINFO_RESPONSE_CODE).' errno='.curl_errno($h)."\n";
+curl_close($h);
+PHP
+
 probe() {
  docker exec -i -u www-data vc-vesta php -d display_errors=0 -- "$1" <<'PHP'
 <?php
@@ -13,7 +33,10 @@ echo 'CONFIG recipients='.count($chats)."\n";
 if(!preg_match('/^[0-9]{6,}:[a-zA-Z0-9_-]{25,}$/D',$token)||!$chats)exit(21);
 $base='https://api.telegram.org/bot'.$token.'/';
 $r=wp_remote_get($base.'getMe',['timeout'=>15,'redirection'=>0]);
-if(is_wp_error($r)){echo "GETME transport_failed\n";exit(22);}
+if(is_wp_error($r)){$err=$r->get_error_message();
+$err=preg_replace('~https?://[^\s]+~','[url]',$err);
+$err=preg_replace('/[0-9]{6,}:[a-zA-Z0-9_-]{20,}/','[redacted]',$err);
+echo 'GETME transport_failed code='.preg_replace('/[^a-zA-Z0-9_-]/','',$r->get_error_code()).' detail='.substr($err,0,180)."\n";exit(22);}
 $code=wp_remote_retrieve_response_code($r);
 $data=json_decode(wp_remote_retrieve_body($r),true);
 echo 'GETME http='.$code.' username_matches='.(strtolower($data['result']['username']??'')==='vestaordersbot'?'yes':'no')."\n";
@@ -33,10 +56,8 @@ PHP
 rc=0
 probe check || rc=$?
 if [[ "$rc" == 22 ]];then
- echo "RECOVERY restarting only Telegram egress tunnel after transport failure"
- systemctl restart vesta-telegram-strato-tunnel
- sleep 3
- probe check
+ echo "Transport remains unavailable; no repeated blind restart"
+ exit 22
 elif [[ "$rc" != 0 ]];then
  exit "$rc"
 fi
