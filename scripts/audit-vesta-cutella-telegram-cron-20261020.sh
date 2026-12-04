@@ -53,6 +53,19 @@ if(($argv[1]??'')==='send'){
 }
 PHP
 }
+echo "=== Relay preflight (no secret output) ==="
+docker exec -i -u www-data vc-vesta php -d display_errors=0 <<'PHP'
+<?php
+require '/var/www/html/wp-load.php';
+$t=trim((string)get_option('onftb_setting_token',''));
+if(preg_match('/^[0-9]{6,}:[a-zA-Z0-9_-]{25,}$/D',$t))echo 'BOT_SHA256='.hash('sha256',$t)."\n";
+$r=wp_remote_get('https://vesta-bridge-relay.hsdf7rb.workers.dev/',['timeout'=>12,'redirection'=>0]);
+echo 'CLOUDFLARE_HTTPS='.(is_wp_error($r)?$r->get_error_code():wp_remote_retrieve_response_code($r))."\n";
+foreach(['processing','completed','on-hold','pending','failed','cancelled'] as $s){
+ $r=wc_get_orders(['status'=>$s,'date_created'=>'>='.(time()-43200),'limit'=>1,'paginate'=>true,'return'=>'ids']);
+ echo 'ORDERS_LAST_12H '.$s.'='.(int)$r->total."\n";
+}
+PHP
 rc=0
 probe check || rc=$?
 if [[ "$rc" == 22 ]];then
