@@ -134,6 +134,8 @@ docker exec vc-vesta php -r '
     rocket_clean_url("https://vesta-cosmetics.ir/off-40/");
     rocket_clean_url("http://vesta-cosmetics.ir/off-40/");
     rocket_clean_url("https://vesta-cosmetics.ir/");
+    rocket_clean_url("https://vesta-cosmetics.ir/shop/");
+    rocket_clean_url("http://vesta-cosmetics.ir/shop/");
   }
   if (function_exists("rocket_clean_home")) rocket_clean_home();
   if (function_exists("rocket_clean_domain")) rocket_clean_domain();
@@ -141,11 +143,13 @@ docker exec vc-vesta php -r '
 # Clear only this landing's WP Rocket disk cache if PHP CLI purge left stale HTML.
 # Keep unrelated pages, images, cart, checkout, sessions and object cache intact.
 for domain in vesta-cosmetics.ir www.vesta-cosmetics.ir; do
-  landing_cache="$BASE/wp-content/cache/wp-rocket/$domain/off-40"
-  if [[ -d "$landing_cache" ]]; then
-    echo "REMOVE_STALE_OFFERS_CACHE $landing_cache"
-    find "$landing_cache" -maxdepth 2 -type f -name '*.html*' -delete
-  fi
+  for route in off-40 shop; do
+    page_cache="$BASE/wp-content/cache/wp-rocket/$domain/$route"
+    if [[ -d "$page_cache" ]]; then
+      echo "REMOVE_STALE_PAGE_CACHE $page_cache"
+      find "$page_cache" -maxdepth 2 -type f -name '*.html*' -delete
+    fi
+  done
 done
 tmp=$(mktemp)
 trap 'rc=$?; rm -f "$tmp"; rollback "$rc"' EXIT
@@ -193,8 +197,23 @@ for path in / /shop/ /my-account/; do
   echo "AFTER $path $status"
   [[ "$status" == 200 ]] || exit 62
 done
-curl --noproxy '*' -kLsS --max-time 60 --resolve vesta-cosmetics.ir:443:127.0.0.1 https://vesta-cosmetics.ir/shop/ -o "$tmp"
-if grep -Eq 'vesta-bf-badge-(css|js)|vc-vesta-bf-number' "$tmp"; then echo 'Old product badge still on shop';exit 70; fi
+# The anonymous shop cache can still serve a stale response while Nginx
+# refreshes asynchronously. Verify a fresh query first, then the canonical URL.
+curl --noproxy '*' -kLfsS --max-time 60 --resolve vesta-cosmetics.ir:443:127.0.0.1 "https://vesta-cosmetics.ir/shop/?vc_deploy_check=$(date +%s)" -o "$tmp"
+if grep -Eq 'vesta-bf-badge-(css|js)|vc-vesta-bf-number' "$tmp"; then
+  echo 'Old product badge still on uncached shop'; exit 70
+fi
+shop_ok=no
+for n in $(seq 1 15); do
+  curl --noproxy '*' -kLfsS --max-time 60 --resolve vesta-cosmetics.ir:443:127.0.0.1 -D "$tmp.headers" https://vesta-cosmetics.ir/shop/ -o "$tmp"
+  if ! grep -Eq 'vesta-bf-badge-(css|js)|vc-vesta-bf-number' "$tmp"; then shop_ok=yes; break; fi
+  echo "STALE_SHOP_HTML attempt=$n"
+  grep -Ei '^x-vc-guest-cache:|^age:|^x-cache:' "$tmp.headers" || true
+  sleep 4
+done
+rm -f "$tmp.headers"
+[[ "$shop_ok" == yes ]] || { echo 'Old product badge still on canonical shop'; exit 70; }
+echo "NATIVE_SHOP_BADGE_OK"
 if docker logs --since 2m vc-vesta 2>&1 | grep -Eqi 'PHP Fatal error.*vc-vesta-over-40|Uncaught .*vc-vesta-over-40'; then
   echo "New plugin PHP fatal found";exit 63
 fi
