@@ -23,12 +23,22 @@ if [[ -e "$TARGET" ]]; then
 fi
 changed=no
 page_created=no
+page_title_changed=no
 rollback() {
   code=${1:-$?}
   trap - EXIT
   if [[ "$changed" == yes ]]; then
     echo "ROLLBACK over40 rc=$code"
     if [[ "$had_plugin" == yes ]]; then cp -p "$BACKUP/previous.php" "$TARGET"; else rm -f "$TARGET"; fi
+    if [[ "$page_title_changed" == yes && -f "$BACKUP/previous-page-title.txt" ]]; then
+      docker exec -i vc-vesta php -r '
+        require "/var/www/html/wp-load.php";
+        $p=get_page_by_path("off-40",OBJECT,"page");
+        $old=stream_get_contents(STDIN);
+        if ($p && $p->post_title==="تخفیفات روزانه" && $old!=="") wp_update_post(array("ID"=>$p->ID,"post_title"=>$old));
+        if ($p && function_exists("rocket_clean_post")) rocket_clean_post($p->ID);
+      ' < "$BACKUP/previous-page-title.txt" || true
+    fi
     if [[ "$page_created" == yes ]]; then
       docker exec vc-vesta php -r '
         require "/var/www/html/wp-load.php";
@@ -74,6 +84,25 @@ page_result=$(docker exec vc-vesta php -r '
 ')
 echo "page_result=$page_result"
 if [[ "$page_result" == created:* ]]; then page_created=yes; fi
+if [[ "$page_result" == existing:* ]]; then
+  docker exec vc-vesta php -r '
+    require "/var/www/html/wp-load.php";
+    $p=get_page_by_path("off-40",OBJECT,"page");
+    if (!$p || (int)$p->ID!==101531) exit(55);
+    echo $p->post_title;
+  ' > "$BACKUP/previous-page-title.txt"
+  if [[ "$(cat "$BACKUP/previous-page-title.txt")" != "تخفیفات روزانه" ]]; then
+    page_title_changed=yes
+    docker exec vc-vesta php -r '
+      require "/var/www/html/wp-load.php";
+      $p=get_page_by_path("off-40",OBJECT,"page");
+      if (!$p || (int)$p->ID!==101531 || trim($p->post_content)!=="[vc_vesta_over_40]") exit(55);
+      $r=wp_update_post(array("ID"=>$p->ID,"post_title"=>"تخفیفات روزانه"),true);
+      if (is_wp_error($r) || !$r || get_the_title($r)!=="تخفیفات روزانه") exit(56);
+      echo "DAILY_PAGE_TITLE_OK\n";
+    '
+  fi
+fi
 
 # Clear public page caches so old graphical badges do not persist; no session or object cache flush.
 docker exec vc-vesta php -r '
@@ -117,6 +146,7 @@ for n in $(seq 1 15); do
      grep -q 'تخفیفات روزانه' "$tmp" && \
      ! grep -Eq 'vesta-bf-badge-(css|js)|vc-vesta-bf-number|جمعه سیاه|VESTA BLACK FRIDAY' "$tmp"; then fresh=yes;break;fi
   echo "STALE_OFFERS_HTML attempt=$n"
+  grep -Eo 'VESTA DAILY DEALS|تخفیفات روزانه|جمعه سیاه|VESTA BLACK FRIDAY|vesta-bf-badge-(css|js)|vc-vesta-bf-number' "$tmp" | sort | uniq -c || true
   sleep 3
 done
 [[ "$fresh" == yes ]] || { echo 'New premium design failed to appear on canonical landing';exit 69; }
