@@ -1,98 +1,107 @@
 #!/usr/bin/env bash
 set -euo pipefail
+MU=/srv/vestacutella/runtime/vesta/wp-content/mu-plugins/31-vesta-order-telegram-https.php
+TMP=$(mktemp)
+trap 'rm -f "$TMP"' EXIT
 echo "AUDIT_UTC=$(date -u +%FT%TZ)"
-echo "CRON_STATE=$(systemctl is-active cron || true)"
-echo "TUNNEL_BEFORE=$(systemctl is-active vesta-telegram-strato-tunnel || true)"
-GW="$(docker inspect vc-vesta -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')"
-CIP="$(docker inspect vc-vesta -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
-echo "DOCKER gateway=$GW ip=$CIP"
-ss -ltn '( sport = :11443 )' | head -3
-echo "=== Tunnel service log (transport errors only) ==="
-journalctl -u vesta-telegram-strato-tunnel --since '30 minutes ago' --no-pager | grep -Ei 'connection refused|timed out|connect failed|permission denied|could not resolve|address already in use|network is unreachable|host key|broken pipe' | tail -12 || true
-MU=/srv/vestacutella/runtime/vesta/wp-content/mu-plugins/30-vesta-telegram-strato-egress.php
-if [[ -f "$MU" ]];then
- echo "EGRESS_MU_PRESENT=yes"
- grep -oE 'api\.telegram\.org:443:[0-9.]+:11443' "$MU" | sort -u || true
-else echo "EGRESS_MU_PRESENT=no";fi
-docker exec -e TUNNEL_GATEWAY="$GW" -i vc-vesta php -d display_errors=0 <<'PHP'
-<?php
-$h=curl_init('https://api.telegram.org/');
-curl_setopt_array($h,[CURLOPT_CONNECT_TO=>['api.telegram.org:443:'.getenv('TUNNEL_GATEWAY').':11443'],CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>10]);
-curl_exec($h);
-echo 'RAW_TUNNEL_HTTP='.curl_getinfo($h,CURLINFO_RESPONSE_CODE).' errno='.curl_errno($h)."\n";
-curl_close($h);
-PHP
-
-probe() {
- docker exec -i -u www-data vc-vesta php -d display_errors=0 -- "$1" <<'PHP'
-<?php
-require '/var/www/html/wp-load.php';
-$token=trim((string)get_option('onftb_setting_token',''));
-$chats=array_unique(array_filter(array_map('trim',explode(',',(string)get_option('onftb_setting_chatid','')))));
-echo 'CONFIG recipients='.count($chats)."\n";
-if(!preg_match('/^[0-9]{6,}:[a-zA-Z0-9_-]{25,}$/D',$token)||!$chats)exit(21);
-$base='https://api.telegram.org/bot'.$token.'/';
-$r=wp_remote_get($base.'getMe',['timeout'=>15,'redirection'=>0]);
-if(is_wp_error($r)){$err=$r->get_error_message();
-$err=preg_replace('~https?://[^\s]+~','[url]',$err);
-$err=preg_replace('/[0-9]{6,}:[a-zA-Z0-9_-]{20,}/','[redacted]',$err);
-echo 'GETME transport_failed code='.preg_replace('/[^a-zA-Z0-9_-]/','',$r->get_error_code()).' detail='.substr($err,0,180)."\n";exit(22);}
-$code=wp_remote_retrieve_response_code($r);
-$data=json_decode(wp_remote_retrieve_body($r),true);
-echo 'GETME http='.$code.' username_matches='.(strtolower($data['result']['username']??'')==='vestaordersbot'?'yes':'no')."\n";
-if($code!==200||empty($data['ok'])||strtolower($data['result']['username']??'')!=='vestaordersbot')exit(23);
-if(($argv[1]??'')==='send'){
- $ok=0;$fail=0;
- foreach($chats as $chat){
-  if(!preg_match('/^-?[0-9]{3,20}$/D',$chat)){++$fail;continue;}
-  $r=wp_remote_post($base.'sendMessage',['timeout'=>15,'redirection'=>0,'body'=>['chat_id'=>$chat,'text'=>'تست اتصال اعلان سفارش وستا — این پیام آزمایشی است و سفارش واقعی نیست.','disable_notification'=>'true']]);
-  if(!is_wp_error($r)&&wp_remote_retrieve_response_code($r)===200&&!empty(json_decode(wp_remote_retrieve_body($r),true)['ok']))++$ok;else ++$fail;
- }
- echo "TEST_DELIVERY accepted=$ok failed=$fail\n";
- if($fail)exit(24);
-}
-PHP
-}
-echo "=== Relay preflight (no secret output) ==="
+echo '=== Verify authenticated HTTPS relay before installing ==='
 docker exec -i -u www-data vc-vesta php -d display_errors=0 <<'PHP'
 <?php
 require '/var/www/html/wp-load.php';
 $t=trim((string)get_option('onftb_setting_token',''));
-if(preg_match('/^[0-9]{6,}:[a-zA-Z0-9_-]{25,}$/D',$t))echo 'BOT_SHA256='.hash('sha256',$t)."\n";
-$r=wp_remote_get('https://vesta-bridge-relay.hsdf7rb.workers.dev/',['timeout'=>12,'redirection'=>0]);
-echo 'CLOUDFLARE_HTTPS='.(is_wp_error($r)?$r->get_error_code():wp_remote_retrieve_response_code($r))."\n";
-foreach(['processing','completed','on-hold','pending','failed','cancelled'] as $s){
- $r=wc_get_orders(['status'=>$s,'date_created'=>'>='.(time()-43200),'limit'=>1,'paginate'=>true,'return'=>'ids']);
- echo 'ORDERS_LAST_12H '.$s.'='.(int)$r->total."\n";
-}
+if(!preg_match('/^[0-9]{6,}:[a-zA-Z0-9_-]{25,}$/D',$t))exit(21);
+$r=wp_remote_post('https://vesta-order-telegram-egress.hsdf7rb.workers.dev/getMe',['timeout'=>20,'redirection'=>0,'headers'=>['X-Vesta-Bot-Token'=>$t,'Content-Type'=>'application/x-www-form-urlencoded'],'body'=>'']);
+if(is_wp_error($r)){echo "RELAY_TRANSPORT_FAILED\n";exit(22);}
+$d=json_decode(wp_remote_retrieve_body($r),true);
+echo 'RELAY_HTTP='.wp_remote_retrieve_response_code($r).' bot_matches='.(strtolower($d['result']['username']??'')==='vestaordersbot'?'yes':'no')."\n";
+if(wp_remote_retrieve_response_code($r)!==200||empty($d['ok'])||strtolower($d['result']['username']??'')!=='vestaordersbot')exit(23);
 PHP
-rc=0
-probe check || rc=$?
-if [[ "$rc" == 22 ]];then
- echo "Transport remains unavailable; no repeated blind restart"
- exit 22
-elif [[ "$rc" != 0 ]];then
- exit "$rc"
+cat >"$TMP" <<'PHP'
+<?php
+/**
+ * Plugin Name: Vesta order Telegram HTTPS egress
+ * Description: Route only the configured order bot's getMe and sendMessage via the owned authenticated HTTPS relay.
+ */
+if (!defined('ABSPATH')) exit;
+add_filter('pre_http_request', function($pre,$args,$url){
+    if ($pre !== false) return $pre;
+    $parts=wp_parse_url($url);
+    if (!is_array($parts)||strtolower($parts['host']??'')!=='api.telegram.org'||($parts['scheme']??'')!=='https') return $pre;
+    if (!preg_match('~^/bot([^/]+)/(getMe|sendMessage)$~D',$parts['path']??'',$m)) return $pre;
+    $token=trim((string)get_option('onftb_setting_token',''));
+    if ($token===''||!hash_equals($token,$m[1])) return $pre;
+    $payload=$args['body']??'';
+    $headers=$args['headers']??[];
+    $ct='application/x-www-form-urlencoded';
+    foreach ($headers as $k=>$v) if (strtolower((string)$k)==='content-type'&&is_string($v)) $ct=$v;
+    $query=[];
+    if (!empty($parts['query'])) parse_str($parts['query'],$query);
+    if (is_array($payload)){
+        $payload=http_build_query(array_merge($query,$payload),'','&',PHP_QUERY_RFC3986);
+        $ct='application/x-www-form-urlencoded';
+    } elseif ($query) {
+        if (stripos($ct,'application/json')===0) return new WP_Error('vesta_relay_invalid_payload','Unsupported mixed request.');
+        $form=[];parse_str((string)$payload,$form);
+        $payload=http_build_query(array_merge($query,$form),'','&',PHP_QUERY_RFC3986);
+    }
+    return wp_remote_post('https://vesta-order-telegram-egress.hsdf7rb.workers.dev/'.$m[2],[
+        'timeout'=>max(15,min(25,(int)($args['timeout']??15))),
+        'redirection'=>0,
+        'sslverify'=>true,
+        'headers'=>['X-Vesta-Bot-Token'=>$token,'Content-Type'=>$ct],
+        'body'=>(string)$payload,
+    ]);
+}, 5, 3);
+PHP
+if [[ -f "$MU" ]];then
+ if ! cmp -s "$TMP" "$MU";then echo 'Existing HTTPS egress plugin differs; refusing overwrite';exit 31;fi
+ existing=1
+else
+ existing=0
 fi
-echo "TUNNEL_AFTER=$(systemctl is-active vesta-telegram-strato-tunnel || true)"
-echo "=== RECENT ORDER COUNTS, NO CUSTOMER DATA ==="
+if [[ "$existing" == 0 ]];then
+ install -m 0644 "$TMP" "$MU"
+fi
+rollback() {
+ rc=$?
+ if [[ "$rc" != 0 && "$existing" == 0 ]];then rm -f "$MU";echo 'ROLLBACK_HTTPS_PLUGIN';fi
+ rm -f "$TMP"
+ exit "$rc"
+}
+trap rollback EXIT
+docker exec vc-vesta php -l /var/www/html/wp-content/mu-plugins/31-vesta-order-telegram-https.php
+echo '=== Verify WordPress original Telegram URL through new route ==='
 docker exec -i -u www-data vc-vesta php -d display_errors=0 <<'PHP'
 <?php
 require '/var/www/html/wp-load.php';
-require_once ABSPATH.'wp-admin/includes/plugin.php';
-echo 'ORDER_PLUGIN_ACTIVE='.(is_plugin_active('order-notification-for-telegram-bot/order-notification-for-telegram-bot.php')?'yes':'no')."\n";
-foreach(['processing','completed','on-hold','pending','failed','cancelled'] as $s){
- $r=wc_get_orders(['status'=>$s,'date_created'=>'>='.(time()-43200),'limit'=>1,'paginate'=>true,'return'=>'ids']);
- echo 'ORDERS_LAST_12H '.$s.'='.(int)$r->total."\n";
-}
+$t=trim((string)get_option('onftb_setting_token',''));
+$r=wp_remote_get('https://api.telegram.org/bot'.$t.'/getMe',['timeout'=>20,'redirection'=>0]);
+$d=is_wp_error($r)?[]:json_decode(wp_remote_retrieve_body($r),true);
+$ok=!is_wp_error($r)&&wp_remote_retrieve_response_code($r)===200&&!empty($d['ok'])&&strtolower($d['result']['username']??'')==='vestaordersbot';
+echo 'WP_GETME_OK='.($ok?'yes':'no')."\n";
+if(!$ok)exit(24);
 PHP
-probe send
-test -s /etc/cron.d/vesta-cutella-telegram-orders
-echo "ORDER_BOT_CRON_PRESENT=yes"
-if [[ -f /var/log/vesta-cutella-telegram-orders.log ]];then
- echo "=== RECENT_WORKER_CYCLES ==="
- tail -45 /var/log/vesta-cutella-telegram-orders.log |grep -E 'CUTELLA_TG_(SCAN|SEND|RESULT|WORKER)' || true
+trap 'rm -f "$TMP"' EXIT
+echo 'HTTPS_EGRESS_INSTALLED=yes'
+echo '=== Send labeled test to configured recipients ==='
+docker exec -i -u www-data vc-vesta php -d display_errors=0 <<'PHP'
+<?php
+require '/var/www/html/wp-load.php';
+$t=trim((string)get_option('onftb_setting_token',''));
+$chats=array_unique(array_filter(array_map('trim',explode(',',(string)get_option('onftb_setting_chatid','')))));
+$ok=0;$fail=0;
+foreach($chats as $c){
+ if(!preg_match('/^-?[0-9]{3,20}$/D',$c)){++$fail;continue;}
+ $r=wp_remote_post('https://api.telegram.org/bot'.$t.'/sendMessage',['timeout'=>20,'redirection'=>0,'body'=>['chat_id'=>$c,'text'=>'✅ تست بازیابی اعلان سفارش وستا — این پیام آزمایشی است و سفارش واقعی نیست.','disable_notification'=>'true']]);
+ if(!is_wp_error($r)&&wp_remote_retrieve_response_code($r)===200&&!empty(json_decode(wp_remote_retrieve_body($r),true)['ok']))++$ok;else ++$fail;
+}
+echo "TEST_DELIVERY accepted=$ok failed=$fail\n";
+if($fail||!$ok)exit(25);
+PHP
+echo '=== Imported order queue dry-run ==='
+if [[ -f /srv/vestacutella/repo/scripts/vesta-cutella-telegram-order-worker-20261020.php ]];then
+ docker exec -u www-data -i vc-vesta php -d display_errors=0 -- --dry-run < /srv/vestacutella/repo/scripts/vesta-cutella-telegram-order-worker-20261020.php
 fi
-echo "=== CURRENT_PENDING_IMPORTED_ORDERS ==="
-docker exec -u www-data -i vc-vesta php -d display_errors=0 -- --dry-run < /srv/vestacutella/repo/scripts/vesta-cutella-telegram-order-worker-20261020.php
-echo "CUTELLA_TELEGRAM_CRON_VERIFIED"
+echo '=== Store front check ==='
+curl -ksS --max-time 25 --resolve vesta-cosmetics.ir:443:127.0.0.1 -o /dev/null -w 'STORE_HTTP=%{http_code}\n' https://vesta-cosmetics.ir/
+echo 'ORDER_BOT_HTTPS_VERIFIED'
