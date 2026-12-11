@@ -58,6 +58,12 @@ foreach(array('کد#58','کد ۵۸','۵۸','58','code-58','کد#٥٨','#58') as 
 foreach(array('کد#580','کد#158','58-2','کد#۵۹','') as $label) {
     eq(call_private('matches_code',new GiftProduct(1,'variation',2,array('pa_color'=>$label)),'58'),false,"reject shade $label");
 }
+foreach(array('4','04','کد۰۴','کد#04') as $label) {
+    eq(call_private('matches_code',new GiftProduct(1,'variation',2,array('pa_color'=>$label)),'4'),true,"Pink Coco exact shade $label");
+}
+foreach(array('40','040','14','004','کد05') as $label) {
+    eq(call_private('matches_code',new GiftProduct(1,'variation',2,array('pa_color'=>$label)),'4'),false,"Pink Coco reject shade $label");
+}
 $mark=VC_Vesta_Cart_Gifts::MARK;
 $paid=new GiftProduct(101,'variation',100,array('pa_color'=>'کد#58'),array(),3);
 $other=new GiftProduct(102,'variation',100,array('pa_color'=>'کد#930'));

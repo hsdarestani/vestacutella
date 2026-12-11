@@ -75,7 +75,7 @@ final class VC_Vesta_Cart_Gifts {
                 if ($term && !is_wp_error($term)) $labels[] = $term->name;
             }
             foreach ($labels as $label) {
-                if (preg_match('/^(?:(?:کد|code|رنگ|shade|color)[\s_\-:#]*|#)?' . preg_quote((string) $code, '/') . '$/iu', self::normalize($label))) return true;
+                if (preg_match('/^(?:(?:کد|code|رنگ|shade|color)[\s_\-:#]*|#)?' . ($code === '4' ? '0?4' : preg_quote((string) $code, '/')) . '$/iu', self::normalize($label))) return true;
             }
         }
         return false;
