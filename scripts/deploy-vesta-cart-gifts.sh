@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First installation only; never activates the campaign or edits production catalog/orders.
+# Safe installation or presentation update; preserve campaign settings and catalog/orders.
 set -Eeuo pipefail
 SRC="${1:?candidate plugin required}"
 BASE=/srv/vestacutella/runtime/vesta
@@ -12,11 +12,13 @@ exec 9>/tmp/vc-vesta-cart-gifts-deploy.lock
 flock -n 9
 TEMP="/tmp/vc-vesta-cart-gifts-candidate-$$.php"
 CHANGED=no
+BACKUP=""
+HAD_PLUGIN=no
 cleanup() {
   local rc=$?
   trap - EXIT
   if [[ "$rc" != 0 && "$CHANGED" == yes ]]; then
-    rm -f "$TARGET"
+    if [[ "$HAD_PLUGIN" == yes ]]; then cp -p "$BACKUP/previous.php" "$TARGET"; else rm -f "$TARGET"; fi
     docker exec vc-vesta apache2ctl graceful || true
     echo "VESTA_GIFT_ROLLBACK_OK"
   fi
@@ -26,9 +28,9 @@ cleanup() {
 }
 trap cleanup EXIT
 if [[ -f "$TARGET" ]]; then
-  cmp -s "$SRC" "$TARGET" || { echo "Existing different plugin; refusing automatic overwrite"; exit 41; }
-  echo "Already installed; no changes."
-  exit 0
+  if cmp -s "$SRC" "$TARGET"; then echo "Already installed; no changes."; exit 0; fi
+  grep -Fq "Plugin Name: Vesta Cart Gift Campaign" "$TARGET" || exit 41
+  HAD_PLUGIN=yes
 fi
 docker cp "$SRC" "vc-vesta:$TEMP"
 docker exec vc-vesta php -l "$TEMP"
@@ -39,10 +41,10 @@ $_SERVER["HTTPS"]="on"; $_SERVER["SERVER_PORT"]="443"; $_SERVER["REQUEST_URI"]="
 require "/var/www/html/wp-load.php";
 if (!class_exists("WooCommerce") || !in_array(get_woocommerce_currency(),array("IRT","IRR","TMN","TOMAN"),true)) exit(45);
 if (!in_array(wp_parse_url(home_url(),PHP_URL_HOST),array("vesta-cosmetics.ir","www.vesta-cosmetics.ir"),true)) exit(46);
-require $argv[1];
+if (!class_exists("VC_Vesta_Cart_Gifts")) require $argv[1];
 if (!class_exists("VC_Vesta_Cart_Gifts")) exit(47);
 $cfg=get_option(VC_Vesta_Cart_Gifts::OPTION,array());
-if (!empty($cfg["enabled"])) exit(48);
+
 echo "WC_VERSION=".WC_VERSION." CURRENCY=".get_woocommerce_currency().PHP_EOL;
 foreach (array("cart","checkout") as $key) {
     $id=wc_get_page_id($key); $post=get_post($id);
@@ -75,7 +77,8 @@ probe() {
 probe BEFORE
 BACKUP="/srv/backups/vesta-cart-gifts-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -m 0700 -p "$BACKUP"
-printf '%s\n' "No previous plugin file. Rollback removes $TARGET. No options modified." > "$BACKUP/rollback.txt"
+if [[ "$HAD_PLUGIN" == yes ]]; then cp -p "$TARGET" "$BACKUP/previous.php"; fi
+printf '%s\n' "Rollback restores previous plugin if present. No options modified." > "$BACKUP/rollback.txt"
 sha256sum "$SRC" > "$BACKUP/candidate.sha256"
 install -m 0644 "$SRC" "$TARGET.tmp.$$"
 chown 33:33 "$TARGET.tmp.$$"
@@ -88,8 +91,7 @@ $_SERVER["HTTP_HOST"]="vesta-cosmetics.ir"; $_SERVER["SERVER_NAME"]="vesta-cosme
 $_SERVER["HTTPS"]="on"; $_SERVER["SERVER_PORT"]="443"; $_SERVER["REQUEST_URI"]="/";
 require "/var/www/html/wp-load.php";
 if(!class_exists("VC_Vesta_Cart_Gifts")||!has_action("woocommerce_before_calculate_totals",array("VC_Vesta_Cart_Gifts","zero"))||!has_action("admin_menu",array("VC_Vesta_Cart_Gifts","admin_menu")))exit(60);
-if(!empty(get_option(VC_Vesta_Cart_Gifts::OPTION,array())["enabled"]))exit(61);
-echo "VESTA_GIFT_HOOKS_OK_DISABLED\n";
+echo "VESTA_GIFT_HOOKS_OK_CONFIG_PRESERVED\n";
 '
 probe AFTER
-echo "VESTA_GIFT_INSTALL_DISABLED_OK"
+echo "VESTA_GIFT_UPDATE_OK"
