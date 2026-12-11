@@ -1,0 +1,75 @@
+name: Inspect Vesta homepage banner placement
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-vesta-festival-homepage.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          base64 -d campaigns/vesta-free-gifts/banner.webp.b64 > /tmp/banner.webp
+          echo 'd5153550b915ba720ea1bf58243feb738b89eb48ccb3ba310ce4dcce1734927e  /tmp/banner.webp' | sha256sum -c
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Read-only homepage inspection
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -m 700 -p "$HOME/.ssh"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          docker exec -i vc-vesta php <<'PHP'
+          <?php
+          require '/var/www/html/wp-load.php';
+          if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'vesta-cosmetics.ir') exit(10);
+          $id = (int)get_option('page_on_front');
+          $p = get_post($id);
+          echo 'FRONT_ID='.$id.' CONTENT_LENGTH='.strlen($p->post_content).' ELEMENTOR_MODE='.get_post_meta($id,'_elementor_edit_mode',true)."\n";
+          $raw = get_post_meta($id,'_elementor_data',true);
+          $nodes = json_decode($raw,true);
+          function scan_nodes($nodes,$depth=0) {
+            if (!is_array($nodes)) return;
+            foreach ($nodes as $n) {
+              if (!is_array($n)) continue;
+              $s=$n['settings']??[];
+              $w=$n['widgetType']??($n['elType']??'');
+              if ($depth<=2 || preg_match('/banner|image|slider|carousel/i',$w)) {
+                $out=[];
+                foreach($s as $k=>$v) if (preg_match('/image|banner|link|hide|slider|carousel/i',$k) && !preg_match('/custom_css|html/i',$k)) $out[$k]=$v;
+                echo 'NODE '.str_repeat(' ',$depth).($n['id']??'').' '.$w.' '.substr(wp_json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),0,1000)."\n";
+              }
+              scan_nodes($n['elements']??[],$depth+1);
+            }
+          }
+          if(is_array($nodes)) scan_nodes($nodes);
+          echo 'CONTENT_START '.substr($p->post_content,0,3500)."\n";
+          PHP
+          temp=$(mktemp)
+          trap 'rm -f "$temp"' EXIT
+          curl --noproxy '*' -kfsSL --max-time 30 --resolve vesta-cosmetics.ir:443:127.0.0.1 https://vesta-cosmetics.ir/ -o "$temp"
+          python3 - "$temp" <<'PY'
+          from html.parser import HTMLParser
+          import sys
+          class P(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.stack=[];self.n=0
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='img' and self.n<45:
+                      self.n+=1
+                      print('IMG',self.n,{k:a.get(k) for k in ('src','data-src','width','height','alt','class')},'PARENTS',self.stack[-6:])
+                  if tag not in ('img','meta','link','input','br','hr','source','area','base','col','embed','param','track','wbr'):
+                      self.stack.append((tag,a.get('id',''),a.get('class','')[:140],a.get('href','')[:300]))
+              def handle_endtag(self,tag):
+                  for i in range(len(self.stack)-1,-1,-1):
+                      if self.stack[i][0]==tag:
+                          self.stack=self.stack[:i];break
+          P().feed(open(sys.argv[1]).read())
+          PY
+          REMOTE
