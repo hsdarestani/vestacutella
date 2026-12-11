@@ -1,0 +1,40 @@
+name: Install Vesta cart gifts (disabled)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'infra/plugins/vesta-cart-gifts/**'
+      - 'scripts/deploy-vesta-cart-gifts.sh'
+      - '.github/workflows/deploy-vesta-cart-gifts.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vesta-cart-gift-production
+  cancel-in-progress: false
+jobs:
+  install-disabled:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          php -l infra/plugins/vesta-cart-gifts/vesta-cart-gifts.php
+          php tests/vesta-cart-gifts-test.php
+          bash -n scripts/deploy-vesta-cart-gifts.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Install disabled only after live read-only catalog preflight
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$HOST" && test -n "$SSHPASS"
+          mkdir -m 700 -p "$HOME/.ssh"
+          opts=(-o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new)
+          remote=$(sshpass -e ssh "${opts[@]}" "root@$HOST" 'mktemp -d /tmp/vesta-gift-deploy.XXXXXXXX')
+          [[ "$remote" =~ ^/tmp/vesta-gift-deploy\.[[:alnum:]]{8}$ ]]
+          trap 'sshpass -e ssh "${opts[@]}" "root@$HOST" "rm -rf -- $remote" || true' EXIT
+          sshpass -e scp "${opts[@]}" infra/plugins/vesta-cart-gifts/vesta-cart-gifts.php scripts/deploy-vesta-cart-gifts.sh "root@$HOST:$remote/"
+          sshpass -e ssh "${opts[@]}" "root@$HOST" "bash $remote/deploy-vesta-cart-gifts.sh $remote/vesta-cart-gifts.php"
