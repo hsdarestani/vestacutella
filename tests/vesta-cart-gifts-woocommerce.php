@@ -74,6 +74,29 @@ $item->set_subtotal(0);
 $item->set_total(0);
 do_action('woocommerce_checkout_create_order_line_item',$item,$gift_key,$cart->get_cart_item($gift_key),new WC_Order());
 gift_assert((string)$item->get_meta($mark)==='1','native order line metadata');
+$order_id = WC()->checkout()->create_order(array(
+    'billing_first_name'=>'Synthetic', 'billing_last_name'=>'CI',
+    'billing_email'=>'ci@example.invalid', 'billing_country'=>'IR',
+    'billing_address_1'=>'Disposable test address', 'billing_city'=>'Test',
+    'payment_method'=>'', 'shipping_method'=>array(),
+));
+gift_assert(!is_wp_error($order_id) && $order_id > 0,'synthetic native order created');
+$order = wc_get_order($order_id);
+$gift_qty = 0;
+foreach ($order->get_items() as $line) {
+    if ($line->get_meta($mark)) {
+        gift_assert((float)$line->get_total() === 0.0 && (int)$line->get_variation_id() === $good->get_id(), 'persisted exact zero-price gift variation');
+        $gift_qty += (int)$line->get_quantity();
+    }
+}
+gift_assert($gift_qty === 2,'persisted gift quantity');
+gift_assert((float)$order->get_total() === (float)$cart->get_total('edit'),'native order totals match cart');
+wc_maybe_reduce_stock_levels($order_id);
+gift_assert((int)wc_get_product($good->get_id())->get_stock_quantity() === 7,'native stock reduction includes paid and gift units');
+wc_maybe_increase_stock_levels($order_id);
+gift_assert((int)wc_get_product($good->get_id())->get_stock_quantity() === 10,'native stock restoration includes gifts');
+$order->delete(true);
+
 $coupon = new WC_Coupon();
 $coupon->set_code('synthetic-gift-ci');
 $coupon->set_discount_type('fixed_cart');
