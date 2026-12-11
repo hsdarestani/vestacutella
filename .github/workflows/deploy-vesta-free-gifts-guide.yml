@@ -1,0 +1,58 @@
+name: Publish Vesta free-gift guide
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'campaigns/vesta-free-gifts/**'
+      - '.github/workflows/deploy-vesta-free-gifts-guide.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vesta-free-gifts-guide
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: php -l campaigns/vesta-free-gifts/install-guide.php
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Install only the campaign guide, guarded by gift activation
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$HOST" && test -n "$SSHPASS"
+          mkdir -m 700 -p "$HOME/.ssh"
+          opts=(-o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new)
+          remote=$(sshpass -e ssh "${opts[@]}" "root@$HOST" 'mktemp -d /tmp/vesta-guide.XXXXXXXX')
+          [[ "$remote" =~ ^/tmp/vesta-guide\.[[:alnum:]]{8}$ ]]
+          trap 'sshpass -e ssh "${opts[@]}" "root@$HOST" "rm -rf -- $remote" || true' EXIT
+          sshpass -e scp "${opts[@]}" campaigns/vesta-free-gifts/{guide.html,install-guide.php} "root@$HOST:$remote/"
+          sshpass -e ssh "${opts[@]}" "root@$HOST" "bash -s -- $remote" <<'REMOTE'
+          set -Eeuo pipefail
+          dir=$1
+          tmp=$(docker exec vc-vesta mktemp -d /tmp/vesta-guide.XXXXXXXX)
+          [[ "$tmp" =~ ^/tmp/vesta-guide\.[[:alnum:]]{8}$ ]]
+          trap 'docker exec vc-vesta rm -rf -- "$tmp"' EXIT
+          docker cp "$dir/guide.html" "vc-vesta:$tmp/guide.html"
+          docker cp "$dir/install-guide.php" "vc-vesta:$tmp/install-guide.php"
+          docker exec vc-vesta php -l "$tmp/install-guide.php"
+          result=$(docker exec vc-vesta php "$tmp/install-guide.php" "$tmp/guide.html")
+          echo "$result"
+          if grep -q 'GUIDE_PAGE_STATUS=publish' <<< "$result"; then
+            body=$(mktemp)
+            trap 'rm -f "$body"; docker exec vc-vesta rm -rf -- "$tmp"' EXIT
+            curl --noproxy '*' -kfsSL --max-time 30 --resolve vesta-cosmetics.ir:443:127.0.0.1 https://vesta-cosmetics.ir/free-gifts/ -o "$body"
+            grep -q 'vesta-free-gifts-guide' "$body"
+            echo GUIDE_PUBLIC_HTTP_VERIFIED=yes
+          elif grep -q 'GUIDE_PAGE_STATUS=draft' <<< "$result"; then
+            echo CAMPAIGN_DISABLED_GUIDE_SAVED_AS_DRAFT
+          else
+            exit 20
+          fi
+          REMOTE
