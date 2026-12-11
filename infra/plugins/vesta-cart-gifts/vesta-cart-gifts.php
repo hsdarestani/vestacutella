@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Vesta Cart Gift Campaign
  * Description: Opt-in, stock-aware cart gifts with a WooCommerce admin switch.
- * Version: 0.2.0
+ * Version: 0.2.1
  * Requires PHP: 7.4
  */
 defined('ABSPATH') || exit;
@@ -300,26 +300,26 @@ final class VC_Vesta_Cart_Gifts {
         $amount = self::amount($cart);
         $cap = self::cap($amount);
         $remaining = max(0, $cap - self::count_gifts($cart));
-        echo '<section dir="rtl" class="vc-vesta-cart-gift" style="border:1px solid #e8c7d4;background:#fff7fa;border-radius:16px;padding:16px;margin:0 0 20px;max-width:100%">';
-        echo '<h3 style="margin:0 0 8px">هدیه ویژه خرید از وستا 🎁</h3>';
+        echo '<section dir="rtl" class="vc-vesta-cart-gift" style="border:1px solid #e8c7d4;background:#fff7fa;border-radius:16px;padding:10px;margin:0 0 12px;max-width:100%;min-width:0;box-sizing:border-box;overflow:hidden">';
+        echo '<h3 style="margin:0 0 4px;font-size:16px">هدیه ویژه خرید از وستا 🎁</h3>';
         if ($cap) {
-            echo '<p>سهم شما: ' . esc_html(self::fa($cap)) . ' هدیه رایگان | قابل انتخاب: ' . esc_html(self::fa($remaining)) . '</p>';
+            echo '<p style="margin:3px 0;font-size:12px;line-height:1.6">سهم شما: ' . esc_html(self::fa($cap)) . ' هدیه رایگان | قابل انتخاب: ' . esc_html(self::fa($remaining)) . '</p>';
         } else {
-            echo '<p>با خرید از ۴۰۰ هزار تومان، هدیه رایگان انتخاب کن.</p>';
+            echo '<p style="margin:3px 0;font-size:12px;line-height:1.6">با خرید از ۴۰۰ هزار تومان، هدیه رایگان انتخاب کن.</p>';
         }
         foreach (self::tiers() as $minimum => $number) {
             if ($minimum > $amount) {
-                echo '<p>فقط ' . esc_html(self::fa(ceil($minimum - $amount))) . ' تومان تا دریافت ' . esc_html(self::fa($number)) . ' هدیه!</p>';
+                echo '<p style="margin:3px 0;font-size:12px;line-height:1.6">فقط ' . esc_html(self::fa(ceil($minimum - $amount))) . ' تومان تا دریافت ' . esc_html(self::fa($number)) . ' هدیه!</p>';
                 break;
             }
         }
-        echo '<div aria-label="مراحل دریافت هدیه" style="display:flex;gap:6px;margin:12px 0">';
+        echo '<div aria-label="مراحل دریافت هدیه" style="display:flex;gap:6px;margin:6px 0">';
         foreach (self::tiers() as $minimum => $number) {
             echo '<div style="flex:1;text-align:center;min-width:0;font-size:12px"><div style="height:5px;border-radius:5px;background:' . ($cap >= $number ? '#b84d77' : '#eadde2') . '"></div>' . esc_html(self::fa($number)) . ' هدیه</div>';
         }
         echo '</div>';
         if ($remaining) {
-            echo '<p>هدیه‌ات رو از بین محصولات زیر انتخاب کن. تاریخ انقضا رو در صفحه هر محصول ببین.</p>';
+            echo '<p style="margin:3px 0;font-size:12px;line-height:1.6">برای دیدن همه هدیه‌ها به طرفین بکش. تاریخ انقضا در صفحه محصول.</p>';
             $groups = array();
             foreach ($allowed as $id => $p) {
                 $parent = $p->is_type('variation') ? wc_get_product($p->get_parent_id()) : $p;
@@ -327,18 +327,18 @@ final class VC_Vesta_Cart_Gifts {
                 $groups[$parent->get_id()]['parent'] = $parent;
                 $groups[$parent->get_id()]['items'][$id] = $p;
             }
-            echo '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px">';
+            echo '<div style="display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x proximity;gap:8px;padding:2px 0 7px;max-width:100%;min-width:0;-webkit-overflow-scrolling:touch">';
             foreach ($groups as $parent_id => $group) {
                 $parent = $group['parent'];
                 $field = 'vc-vesta-gift-id-' . $parent_id;
-                echo '<form method="post" action="' . esc_url(wc_get_cart_url()) . '" style="min-width:0;background:#fff;border:1px solid #eadde2;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px">';
+                echo '<form method="post" action="' . esc_url(wc_get_cart_url()) . '" style="flex:0 0 132px;width:132px;min-width:132px;max-width:132px;box-sizing:border-box;scroll-snap-align:start;background:#fff;border:1px solid #eadde2;border-radius:9px;padding:7px;display:flex;flex-direction:column;gap:4px;margin:0">';
                 echo '<a href="' . esc_url($parent->get_permalink()) . '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">';
-                echo wp_kses_post($parent->get_image('woocommerce_thumbnail', array('style'=>'width:100%;height:auto;max-height:140px;object-fit:contain;display:block;margin-bottom:8px')));
-                echo '<strong>' . esc_html($parent->get_name()) . '</strong></a>';
-                echo '<small style="color:#873957;font-weight:600">رایگان</small>';
+                echo wp_kses_post($parent->get_image('woocommerce_thumbnail', array('style'=>'width:100%;height:auto;max-height:62px;height:62px;object-fit:contain;display:block;margin-bottom:3px')));
+                echo '<strong style="font-size:11px;line-height:1.5;min-height:33px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">' . esc_html($parent->get_name()) . '</strong></a>';
+                echo '<small style="color:#873957;font-weight:600;font-size:11px">رایگان</small>';
                 echo '<input type="hidden" name="vc_vesta_gift_nonce" value="' . esc_attr(wp_create_nonce('vc_vesta_add_gift')) . '">';
                 if ($parent->is_type('variable')) {
-                    echo '<label for="' . esc_attr($field) . '">انتخاب رنگ</label><select required name="vc_vesta_gift_id" id="' . esc_attr($field) . '" style="width:100%">';
+                    echo '<label for="' . esc_attr($field) . '" style="font-size:11px;margin:0">انتخاب رنگ</label><select required name="vc_vesta_gift_id" id="' . esc_attr($field) . '" style="width:100%;min-height:30px;height:30px;font-size:11px;padding:2px 5px;margin:0">';
                     echo '<option value="">انتخاب رنگ</option>';
                     foreach ($group['items'] as $id => $p) {
                         $label = wp_strip_all_tags(wc_get_formatted_variation($p, true, true, false));
@@ -348,11 +348,11 @@ final class VC_Vesta_Cart_Gifts {
                 } else {
                     echo '<input type="hidden" name="vc_vesta_gift_id" value="' . esc_attr($parent_id) . '">';
                 }
-                echo '<button class="button" type="submit" name="vc_vesta_add_gift" value="1" style="margin-top:auto;background:#b84d77;color:#fff;border-radius:8px">افزودن هدیه رایگان</button></form>';
+                echo '<button class="button" type="submit" name="vc_vesta_add_gift" value="1" style="margin-top:auto;background:#b84d77;color:#fff;border-radius:6px;min-height:32px;padding:5px 3px;font-size:11px;line-height:1.4;white-space:normal;width:100%">انتخاب هدیه</button></form>';
             }
             echo '</div>';
         } else if ($cap) {
-            echo '<p>همه هدیه‌های قابل انتخابت رو به سبد اضافه کردی.</p>';
+            echo '<p style="margin:3px 0;font-size:12px;line-height:1.6">همه هدیه‌های قابل انتخابت رو به سبد اضافه کردی.</p>';
         }
         echo '</section>';
     }
