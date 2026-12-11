@@ -1,0 +1,21 @@
+name: Vesta cart gift campaign checks
+on:
+  pull_request:
+    paths:
+      - 'infra/plugins/vesta-cart-gifts/**'
+      - 'tests/vesta-cart-gifts-test.php'
+      - '.github/workflows/vesta-cart-gifts-ci.yml'
+  push:
+    branches: [feature/vesta-cart-gift-campaign]
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          php -l infra/plugins/vesta-cart-gifts/vesta-cart-gifts.php
+          php -l tests/vesta-cart-gifts-test.php
+          php tests/vesta-cart-gifts-test.php
