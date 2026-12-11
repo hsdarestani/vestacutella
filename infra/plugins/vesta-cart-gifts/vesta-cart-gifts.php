@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Vesta Cart Gift Campaign
  * Description: Opt-in, stock-aware cart gifts with a WooCommerce admin switch.
- * Version: 0.1.0
+ * Version: 0.2.0
  * Requires PHP: 7.4
  */
 defined('ABSPATH') || exit;
@@ -267,9 +267,10 @@ final class VC_Vesta_Cart_Gifts {
                     $variation = $is_variation ? $id : 0;
                     $attributes = $is_variation ? $p->get_variation_attributes() : array();
                     if (apply_filters('woocommerce_add_to_cart_validation', true, $parent, 1, $variation, $attributes, array(self::MARK => 1))) {
+                        $before = self::count_gifts($cart);
                         $key = $cart->add_to_cart($parent, 1, $variation, $attributes, array(self::MARK => 1));
                         $cart->calculate_totals();
-                        if ($key && $cart->get_cart_item($key)) wc_add_notice('هدیه به سبد خرید اضافه شد.', 'success');
+                        if ($key && self::count_gifts($cart) > $before) wc_add_notice('هدیه به سبد خرید اضافه شد.', 'success');
                     }
                 } catch (Exception $e) {
                     wc_add_notice('هدیه قابل افزودن نیست. لطفاً موجودی و سبد خرید را بررسی کنید.', 'error');
@@ -318,25 +319,40 @@ final class VC_Vesta_Cart_Gifts {
         }
         echo '</div>';
         if ($remaining) {
-            echo '<form method="post" action="' . esc_url(wc_get_cart_url()) . '">';
-            wp_nonce_field('vc_vesta_add_gift', 'vc_vesta_gift_nonce');
-            echo '<label for="vc-vesta-gift-id">محصول و رنگ هدیه‌ات رو انتخاب کن</label><select required name="vc_vesta_gift_id" id="vc-vesta-gift-id" style="width:100%;margin:8px 0">';
-            echo '<option value="">انتخاب هدیه</option>';
+            echo '<p>هدیه‌ات رو از بین محصولات زیر انتخاب کن. تاریخ انقضا رو در صفحه هر محصول ببین.</p>';
             $groups = array();
             foreach ($allowed as $id => $p) {
                 $parent = $p->is_type('variation') ? wc_get_product($p->get_parent_id()) : $p;
-                $groups[$parent->get_id()]['name'] = $parent->get_name();
+                if (!$parent) continue;
+                $groups[$parent->get_id()]['parent'] = $parent;
                 $groups[$parent->get_id()]['items'][$id] = $p;
             }
-            foreach ($groups as $group) {
-                echo '<optgroup label="' . esc_attr($group['name']) . '">';
-                foreach ($group['items'] as $id => $p) {
-                    $label = $p->is_type('variation') ? wp_strip_all_tags(wc_get_formatted_variation($p, true, true, false)) : $p->get_name();
-                    echo '<option value="' . esc_attr($id) . '">' . esc_html($label) . '</option>';
+            echo '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px">';
+            foreach ($groups as $parent_id => $group) {
+                $parent = $group['parent'];
+                $field = 'vc-vesta-gift-id-' . $parent_id;
+                echo '<form method="post" action="' . esc_url(wc_get_cart_url()) . '" style="min-width:0;background:#fff;border:1px solid #eadde2;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px">';
+                echo '<a href="' . esc_url($parent->get_permalink()) . '" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">';
+                echo wp_kses_post($parent->get_image('woocommerce_thumbnail', array('style'=>'width:100%;height:auto;max-height:140px;object-fit:contain;display:block;margin-bottom:8px')));
+                echo '<strong>' . esc_html($parent->get_name()) . '</strong></a>';
+                echo '<small style="color:#873957;font-weight:600">رایگان</small>';
+                echo '<input type="hidden" name="vc_vesta_gift_nonce" value="' . esc_attr(wp_create_nonce('vc_vesta_add_gift')) . '">';
+                if ($parent->is_type('variable')) {
+                    echo '<label for="' . esc_attr($field) . '">انتخاب رنگ</label><select required name="vc_vesta_gift_id" id="' . esc_attr($field) . '" style="width:100%">';
+                    echo '<option value="">انتخاب رنگ</option>';
+                    foreach ($group['items'] as $id => $p) {
+                        $label = wp_strip_all_tags(wc_get_formatted_variation($p, true, true, false));
+                        echo '<option value="' . esc_attr($id) . '">' . esc_html($label) . '</option>';
+                    }
+                    echo '</select>';
+                } else {
+                    echo '<input type="hidden" name="vc_vesta_gift_id" value="' . esc_attr($parent_id) . '">';
                 }
-                echo '</optgroup>';
+                echo '<button class="button" type="submit" name="vc_vesta_add_gift" value="1" style="margin-top:auto;background:#b84d77;color:#fff;border-radius:8px">افزودن هدیه رایگان</button></form>';
             }
-            echo '</select><button class="button" type="submit" name="vc_vesta_add_gift" value="1">افزودن هدیه رایگان</button></form>';
+            echo '</div>';
+        } else if ($cap) {
+            echo '<p>همه هدیه‌های قابل انتخابت رو به سبد اضافه کردی.</p>';
         }
         echo '</section>';
     }
