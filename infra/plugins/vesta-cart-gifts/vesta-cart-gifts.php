@@ -75,7 +75,7 @@ final class VC_Vesta_Cart_Gifts {
                 if ($term && !is_wp_error($term)) $labels[] = $term->name;
             }
             foreach ($labels as $label) {
-                if (preg_match('/^(?:(?:کد|code|رنگ|shade|color)[\s_\-:]*|#)?' . preg_quote((string) $code, '/') . '$/iu', self::normalize($label))) return true;
+                if (preg_match('/^(?:(?:کد|code|رنگ|shade|color)[\s_\-:#]*|#)?' . preg_quote((string) $code, '/') . '$/iu', self::normalize($label))) return true;
             }
         }
         return false;
@@ -91,6 +91,8 @@ final class VC_Vesta_Cart_Gifts {
             'لیپ-ماد-قلبی-gege-bear' => 'all',
             'رژگونه-شاین-دار-پینک-کوکو-pink-coco' => '4',
         );
+        static $rows = null;
+        if ($rows !== null) return $rows;
         $rows = array();
         foreach ($rules as $slug => $rule) {
             $post = get_page_by_path($slug, OBJECT, 'product');
@@ -114,10 +116,19 @@ final class VC_Vesta_Cart_Gifts {
         return $rows;
     }
 
+    private static function physical_stock($item, $qty) {
+        if (!$item->managing_stock()) return $item->is_in_stock() && !$item->is_on_backorder($qty);
+        $stock = $item->get_stock_quantity();
+        if ($stock === null && $item->is_type('variation')) {
+            $parent = wc_get_product($item->get_stock_managed_by_id());
+            $stock = $parent ? $parent->get_stock_quantity() : null;
+        }
+        return $stock !== null && (float) $stock >= $qty;
+    }
+
     private static function available($item) {
         if (!$item || $item->get_status() !== 'publish' || !$item->is_purchasable() ||
-            !$item->is_in_stock() || !$item->has_enough_stock(1) ||
-            $item->backorders_allowed()) return false;
+            !$item->is_in_stock() || !self::physical_stock($item, 1)) return false;
         if ($item->is_type('variation')) {
             if (in_array('', $item->get_variation_attributes(), true)) return false;
             $parent = wc_get_product($item->get_parent_id());
@@ -195,7 +206,7 @@ final class VC_Vesta_Cart_Gifts {
                     $p = $allowed[$id];
                     $stock_id = $p->get_stock_managed_by_id();
                     $already = $paid_stock[$stock_id] ?? 0;
-                    while ($keep > 0 && !$p->has_enough_stock($already + $keep)) --$keep;
+                    while ($keep > 0 && !self::physical_stock($p, $already + $keep)) --$keep;
                     $paid_stock[$stock_id] = $already + $keep;
                 }
                 $remaining -= $keep;
@@ -288,7 +299,7 @@ final class VC_Vesta_Cart_Gifts {
         $amount = self::amount($cart);
         $cap = self::cap($amount);
         $remaining = max(0, $cap - self::count_gifts($cart));
-        echo '<section dir="rtl" class="vc-vesta-cart-gift" style="border:1px solid #e8c7d4;border-radius:12px;padding:16px;margin:0 0 20px;max-width:100%">';
+        echo '<section dir="rtl" class="vc-vesta-cart-gift" style="border:1px solid #e8c7d4;background:#fff7fa;border-radius:16px;padding:16px;margin:0 0 20px;max-width:100%">';
         echo '<h3 style="margin:0 0 8px">هدیه ویژه خرید از وستا 🎁</h3>';
         if ($cap) {
             echo '<p>سهم شما: ' . esc_html(self::fa($cap)) . ' هدیه رایگان | قابل انتخاب: ' . esc_html(self::fa($remaining)) . '</p>';
@@ -301,13 +312,29 @@ final class VC_Vesta_Cart_Gifts {
                 break;
             }
         }
+        echo '<div aria-label="مراحل دریافت هدیه" style="display:flex;gap:6px;margin:12px 0">';
+        foreach (self::tiers() as $minimum => $number) {
+            echo '<div style="flex:1;text-align:center;min-width:0;font-size:12px"><div style="height:5px;border-radius:5px;background:' . ($cap >= $number ? '#b84d77' : '#eadde2') . '"></div>' . esc_html(self::fa($number)) . ' هدیه</div>';
+        }
+        echo '</div>';
         if ($remaining) {
             echo '<form method="post" action="' . esc_url(wc_get_cart_url()) . '">';
             wp_nonce_field('vc_vesta_add_gift', 'vc_vesta_gift_nonce');
             echo '<label for="vc-vesta-gift-id">محصول و رنگ هدیه‌ات رو انتخاب کن</label><select required name="vc_vesta_gift_id" id="vc-vesta-gift-id" style="width:100%;margin:8px 0">';
             echo '<option value="">انتخاب هدیه</option>';
+            $groups = array();
             foreach ($allowed as $id => $p) {
-                echo '<option value="' . esc_attr($id) . '">' . esc_html(self::label($p)) . '</option>';
+                $parent = $p->is_type('variation') ? wc_get_product($p->get_parent_id()) : $p;
+                $groups[$parent->get_id()]['name'] = $parent->get_name();
+                $groups[$parent->get_id()]['items'][$id] = $p;
+            }
+            foreach ($groups as $group) {
+                echo '<optgroup label="' . esc_attr($group['name']) . '">';
+                foreach ($group['items'] as $id => $p) {
+                    $label = $p->is_type('variation') ? wp_strip_all_tags(wc_get_formatted_variation($p, true, true, false)) : $p->get_name();
+                    echo '<option value="' . esc_attr($id) . '">' . esc_html($label) . '</option>';
+                }
+                echo '</optgroup>';
             }
             echo '</select><button class="button" type="submit" name="vc_vesta_add_gift" value="1">افزودن هدیه رایگان</button></form>';
         }
@@ -337,6 +364,7 @@ final class VC_Vesta_Cart_Gifts {
         echo '<p>مبلغ کالاها پس از تخفیف، همراه مالیات کالا در صورت وجود و بدون ارسال محاسبه می‌شود.</p>';
         echo '<p>۴۰۰ هزار: ۱ | ۱ میلیون: ۲ | ۲ میلیون: ۳ | ۳ میلیون: ۴ | ۴ میلیون و بیشتر: ۵ هدیه</p>';
         if (!self::factor()) echo '<p>واحد پول شناسایی نشده؛ کمپین غیرفعال می‌ماند.</p>';
+        else echo '<p>واحد پول ووکامرس: ' . esc_html(get_woocommerce_currency()) . '</p>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '"><input type="hidden" name="action" value="vc_vesta_save_gifts">';
         wp_nonce_field('vc_vesta_save_gifts');
         echo '<p><label><input type="checkbox" name="enabled" value="1" ' . checked(!empty($cfg['enabled']), true, false) . '> فعال کردن کمپین</label></p>';
@@ -368,7 +396,7 @@ final class VC_Vesta_Cart_Gifts {
 }
 
 add_action('plugins_loaded', function () {
-    if (class_exists('WooCommerce') && strtolower((string) wp_parse_url(home_url(), PHP_URL_HOST)) === 'vesta-cosmetics.ir') {
+    if (class_exists('WooCommerce') && in_array(strtolower((string) wp_parse_url(home_url(), PHP_URL_HOST)), array('vesta-cosmetics.ir', 'www.vesta-cosmetics.ir'), true)) {
         VC_Vesta_Cart_Gifts::boot();
     }
 }, 30);
