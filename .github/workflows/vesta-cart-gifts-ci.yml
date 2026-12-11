@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - 'infra/plugins/vesta-cart-gifts/**'
-      - 'tests/vesta-cart-gifts-test.php'
+      - 'tests/vesta-cart-gifts*.php'
       - '.github/workflows/vesta-cart-gifts-ci.yml'
   push:
     branches: [feature/vesta-cart-gift-campaign]
@@ -19,3 +19,42 @@ jobs:
           php -l infra/plugins/vesta-cart-gifts/vesta-cart-gifts.php
           php -l tests/vesta-cart-gifts-test.php
           php tests/vesta-cart-gifts-test.php
+
+  native-woocommerce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: disposable-root-password
+          MARIADB_DATABASE: gift_ci
+          MARIADB_USER: gift_ci
+          MARIADB_PASSWORD: disposable-ci-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mysqli, curl, mbstring, zip, intl
+          tools: wp-cli
+          coverage: none
+      - name: Build disposable WordPress and WooCommerce
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gift-wp"
+          cd "$RUNNER_TEMP/gift-wp"
+          wp core download --quiet
+          wp config create --dbname=gift_ci --dbuser=gift_ci --dbpass=disposable-ci-password --dbhost=127.0.0.1:3306 --skip-check
+          wp config set DISABLE_WP_CRON true --raw
+          wp core install --url=https://vesta-cosmetics.ir --title='Vesta Gift CI' --admin_user=ci --admin_password=disposable-ci-admin --admin_email=ci@example.invalid --skip-email
+          wp plugin install woocommerce --activate
+          wp config set WP_HTTP_BLOCK_EXTERNAL true --raw
+          mkdir -p wp-content/mu-plugins
+          cp "$GITHUB_WORKSPACE/infra/plugins/vesta-cart-gifts/vesta-cart-gifts.php" wp-content/mu-plugins/
+          VC_GIFT_DISPOSABLE=1 wp eval-file "$GITHUB_WORKSPACE/tests/vesta-cart-gifts-woocommerce.php"
