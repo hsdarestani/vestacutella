@@ -1,6 +1,20 @@
 <?php
 if (PHP_SAPI !== 'cli' || $argc !== 2) exit(10);
+$stage = 'bootstrap';
+register_shutdown_function(static function () use (&$stage) {
+    $error = error_get_last();
+    if ($error && in_array($error['type'], array(E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR), true)) {
+        $summary = strtok($error['message'], "\n");
+        fwrite(STDERR, sprintf("Fatal during %s in %s:%d: %s\n",
+            $stage, basename($error['file']), $error['line'], $summary));
+    }
+});
+$_SERVER['HTTP_HOST'] = 'vesta-cosmetics.ir';
+$_SERVER['SERVER_NAME'] = 'vesta-cosmetics.ir';
+$_SERVER['HTTPS'] = 'on';
+$_SERVER['REQUEST_URI'] = '/';
 require '/var/www/html/wp-load.php';
+$stage = 'post lookup';
 if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'vesta-cosmetics.ir') exit(11);
 
 $post = get_post(90266);
@@ -18,13 +32,15 @@ if ($previous !== 90265) {
     exit(0);
 }
 
+$stage = 'image validation';
 if (wp_get_image_mime($argv[1]) !== 'image/webp') exit(14);
 require ABSPATH . 'wp-admin/includes/file.php';
 require ABSPATH . 'wp-admin/includes/media.php';
 require ABSPATH . 'wp-admin/includes/image.php';
 
+$stage = 'media sideload';
 $attachment = media_handle_sideload(
-    array('name' => 'vesta-face-pores.webp', 'tmp_name' => $argv[1]),
+    array('name' => 'vesta-face-pores.webp', 'tmp_name' => $argv[1], 'error' => UPLOAD_ERR_OK, 'size' => filesize($argv[1])),
     $post->ID,
     null,
     array('post_title' => 'منافذ پوست صورت')
@@ -33,6 +49,7 @@ if (is_wp_error($attachment)) {
     fwrite(STDERR, $attachment->get_error_code() . "\n");
     exit(15);
 }
+$stage = 'assignment';
 update_post_meta($attachment, '_wp_attachment_image_alt', $alt);
 if (get_post_meta($attachment, '_wp_attachment_image_alt', true) !== $alt ||
     !wp_get_attachment_image($attachment, 'thumbnail') ||
@@ -40,6 +57,7 @@ if (get_post_meta($attachment, '_wp_attachment_image_alt', true) !== $alt ||
     !set_post_thumbnail($post, $attachment) ||
     get_post_thumbnail_id($post) !== $attachment) exit(16);
 
+$stage = 'page cache purge';
 if (function_exists('rocket_clean_files')) {
     rocket_clean_files(array(get_permalink($post), home_url('/')));
 }

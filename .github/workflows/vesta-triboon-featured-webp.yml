@@ -2,7 +2,9 @@ name: Apply Vesta Triboon featured image
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/vesta-triboon-featured-webp.yml']
+    paths:
+      - '.github/workflows/vesta-triboon-featured-webp.yml'
+      - 'scripts/vesta-triboon-featured-webp.php'
   workflow_dispatch:
 permissions:
   contents: read
