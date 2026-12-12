@@ -1,0 +1,42 @@
+name: Apply Vesta Triboon featured image
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vesta-triboon-featured-webp.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: vesta-triboon-featured-webp
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          php -l scripts/vesta-triboon-featured-webp.php
+          base64 -d data/vesta-face-pores.webp.b64 > vesta-face-pores.webp
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Apply the image to post 90266
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$HOST" && test -n "$SSHPASS"
+          opts=(-o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new)
+          remote=$(sshpass -e ssh "${opts[@]}" "root@$HOST" 'mktemp -d /tmp/vesta-triboon.XXXXXXXX')
+          [[ "$remote" =~ ^/tmp/vesta-triboon\.[[:alnum:]]{8}$ ]]
+          trap 'sshpass -e ssh "${opts[@]}" "root@$HOST" "rm -rf -- $remote"' EXIT
+          sshpass -e scp "${opts[@]}" scripts/vesta-triboon-featured-webp.php vesta-face-pores.webp "root@$HOST:$remote/"
+          sshpass -e ssh "${opts[@]}" "root@$HOST" "bash -s -- $remote" <<'REMOTE'
+          set -Eeuo pipefail
+          dir=$1
+          tmp=$(docker exec vc-vesta mktemp -d /tmp/vesta-triboon.XXXXXXXX)
+          [[ "$tmp" =~ ^/tmp/vesta-triboon\.[[:alnum:]]{8}$ ]]
+          trap 'docker exec vc-vesta rm -rf -- "$tmp"' EXIT
+          docker cp "$dir/vesta-face-pores.webp" "vc-vesta:$tmp/vesta-face-pores.webp"
+          docker cp "$dir/vesta-triboon-featured-webp.php" "vc-vesta:$tmp/apply.php"
+          docker exec vc-vesta php "$tmp/apply.php" "$tmp/vesta-face-pores.webp"
+          REMOTE
