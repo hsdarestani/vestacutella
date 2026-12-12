@@ -34,9 +34,9 @@ if ($previous !== 90265) {
 
 $stage = 'image validation';
 if (wp_get_image_mime($argv[1]) !== 'image/webp') exit(14);
-require ABSPATH . 'wp-admin/includes/file.php';
-require ABSPATH . 'wp-admin/includes/media.php';
-require ABSPATH . 'wp-admin/includes/image.php';
+require_once ABSPATH . 'wp-admin/includes/file.php';
+require_once ABSPATH . 'wp-admin/includes/media.php';
+require_once ABSPATH . 'wp-admin/includes/image.php';
 
 $stage = 'media sideload';
 $attachment = media_handle_sideload(
