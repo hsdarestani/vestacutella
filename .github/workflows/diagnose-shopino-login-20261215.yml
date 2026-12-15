@@ -1,0 +1,62 @@
+name: Diagnose Shopino public login contract (no SMS)
+on:
+  push:
+    branches: [ops/shopino-login-20261215]
+    paths: ['.github/workflows/diagnose-shopino-login-20261215.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Inspect official public login and validate invalid-input response from Vesta origin
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.HOST }}
+          username: root
+          password: ${{ secrets.PASS }}
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            python3 - <<'PY'
+            import urllib.request as u, urllib.error as e, urllib.parse as p
+            import json, re, concurrent.futures
+            origin='https://panel.shopino.app'
+            ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+            headers={'User-Agent':ua,'Accept':'application/json, text/plain, */*','Origin':origin,'Referer':origin+'/'}
+            def fetch(url, data=None, limit=4000000):
+                h=dict(headers)
+                if data is not None: h['Content-Type']='application/json'
+                req=u.Request(url,data=data,headers=h)
+                try: r=u.urlopen(req,timeout=12)
+                except e.HTTPError as ex: r=ex
+                with r: return r.status,r.headers.get('Content-Type',''),r.read(limit).decode('utf-8','replace')
+            for host in ['api.shopino.app','api-go.shopino.app']:
+                for endpoint, body in [('send-verification-code', {'phone':'','variant':'web','resend':True,'force_send':True}),('verify-phone',{'phone':'','code':'','source':'panel'})]:
+                    try:
+                        status,ct,txt=fetch('https://'+host+'/api/v1/app/'+endpoint+'/',json.dumps(body).encode(),8000)
+                        print('ENDPOINT',host,endpoint,'STATUS',status,'TYPE',ct[:80])
+                        try:
+                            parsed=json.loads(txt)
+                            print('INVALID_INPUT_RESPONSE',json.dumps(parsed,ensure_ascii=True)[:900])
+                        except Exception: print('NON_JSON_RESPONSE', 'vpn' if 'VPN' in txt else 'other')
+                    except Exception as ex: print('ERROR',host,endpoint,type(ex).__name__)
+            try:
+                status,ct,html=fetch(origin+'/login',limit=1000000)
+                print('PANEL_STATUS',status,ct[:80])
+                urls=set(p.urljoin(origin+'/',x) for x in re.findall(r'["\']([^"\']+\.js(?:\?[^"\']*)?)["\']',html))
+                urls={x for x in urls if p.urlsplit(x).hostname=='panel.shopino.app'}
+                print('PUBLIC_JS_COUNT',len(urls))
+                def scan(url):
+                    try:
+                        _,_,js=fetch(url)
+                        for term in ('send-verification-code','verify-phone','api-go.shopino.app','api.shopino.app'):
+                            for match in list(re.finditer(re.escape(term),js))[:3]:
+                                print('PUBLIC_CLIENT',p.urlsplit(url).path,term,repr(js[max(0,match.start()-220):match.end()+260]))
+                    except Exception as ex: print('ASSET_ERROR',p.urlsplit(url).path,type(ex).__name__)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+                    list(pool.map(scan,sorted(urls)[:35]))
+            except Exception as ex: print('PANEL_ERROR',type(ex).__name__)
+            PY
