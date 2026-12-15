@@ -26,7 +26,7 @@ jobs:
             origin='https://panel.shopino.app'
             ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
             headers={'User-Agent':ua,'Accept':'application/json, text/plain, */*','Origin':origin,'Referer':origin+'/'}
-            def fetch(url, data=None, limit=4000000):
+            def fetch(url, data=None, limit=10000000):
                 h=dict(headers)
                 if data is not None: h['Content-Type']='application/json'
                 req=u.Request(url,data=data,headers=h)
@@ -52,11 +52,11 @@ jobs:
                 def scan(url):
                     try:
                         _,_,js=fetch(url)
-                        for term in ('send-verification-code','verify-phone','api-go.shopino.app','api.shopino.app'):
+                        for term in ('send-verification-code','verify-phone','csrf','CSRF','csrftoken','X-CSRFToken','sendVerificationCode','verifyPhone','credentials:','withCredentials'):
                             for match in list(re.finditer(re.escape(term),js))[:3]:
-                                print('PUBLIC_CLIENT',p.urlsplit(url).path,term,repr(js[max(0,match.start()-220):match.end()+260]))
+                                print('PUBLIC_CLIENT',p.urlsplit(url).path,term,repr(js[max(0,match.start()-380):match.end()+440]))
                     except Exception as ex: print('ASSET_ERROR',p.urlsplit(url).path,type(ex).__name__)
                 with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-                    list(pool.map(scan,sorted(urls)[:35]))
+                    list(pool.map(scan,sorted(urls)))
             except Exception as ex: print('PANEL_ERROR',type(ex).__name__)
             PY
