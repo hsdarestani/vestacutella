@@ -1,0 +1,39 @@
+name: Vesta domain verification file
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-domain-verification-295900360.yml'
+permissions:
+  contents: read
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install SSH client helper
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Create empty file in Vesta document root
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$HOST" && test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          docker exec vc-vesta sh -ec 'cd /var/www/html; test -f wp-load.php; test ! -L 295900360.txt; if test -e 295900360.txt; then test -f 295900360.txt && test ! -s 295900360.txt; else umask 022; (set -C; : > 295900360.txt); fi; test -f 295900360.txt && test ! -s 295900360.txt'
+          REMOTE
+      - name: Verify public response is HTTP 200 and empty
+        run: |
+          set -Eeuo pipefail
+          body=$(mktemp)
+          trap 'rm -f -- "$body"' EXIT
+          code=$(curl -sS --max-time 30 --retry 2 -o "$body" -w '%{http_code}' https://vesta-cosmetics.ir/295900360.txt)
+          test "$code" = 200
+          test ! -s "$body"
+          echo 'Verified HTTP 200, zero bytes.'
