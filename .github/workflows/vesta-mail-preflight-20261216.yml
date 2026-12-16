@@ -1,0 +1,43 @@
+name: Vesta mail server read-only preflight
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-mail-preflight-20261216.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Check existing mail routing and server readiness
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 193.177.242.64
+          test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -u
+          echo '=== DNS ==='
+          dig +short MX vesta-cosmetics.ir
+          dig +short A mail.vesta-cosmetics.ir
+          dig +short AAAA mail.vesta-cosmetics.ir
+          echo '=== Local mail ports ==='
+          ss -lnt | grep -E ':(25|465|587|110|143|993|995)\b' || true
+          echo '=== Installed packages ==='
+          dpkg-query -W postfix dovecot-core dovecot-imapd 2>/dev/null || true
+          echo '=== SMTP outbound ==='
+          if timeout 8 bash -c 'exec 3<>/dev/tcp/gmail-smtp-in.l.google.com/25'; then echo reachable; else echo unavailable; fi
+          echo '=== Old SMTP endpoint ==='
+          if timeout 8 bash -c 'exec 3<>/dev/tcp/93.95.27.75/25'; then echo reachable; else echo unavailable; fi
+          echo '=== Disk ==='
+          df -h /
+          REMOTE
