@@ -1,0 +1,43 @@
+name: Refresh Vesta homepage verification cache
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-enamad-home-cache.yml'
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Purge only homepage HTML cache
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$HOST" && test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          docker exec vc-vesta php -r '$_SERVER["HTTP_HOST"]="vesta-cosmetics.ir"; $_SERVER["SERVER_NAME"]="vesta-cosmetics.ir"; $_SERVER["HTTPS"]="on"; $_SERVER["SERVER_PORT"]="443"; require "/var/www/html/wp-load.php"; if(function_exists("rocket_clean_home")) rocket_clean_home(); if(function_exists("rocket_clean_url")) {rocket_clean_url("https://vesta-cosmetics.ir/"); rocket_clean_url("http://vesta-cosmetics.ir/");}'
+          for domain in vesta-cosmetics.ir www.vesta-cosmetics.ir; do
+            cache="/srv/vestacutella/runtime/vesta/wp-content/cache/wp-rocket/$domain"
+            if [[ -d "$cache" && ! -L "$cache" ]]; then find "$cache" -maxdepth 1 -type f -name 'index*.html*' -delete; fi
+          done
+          REMOTE
+      - name: Verify canonical homepage
+        run: |
+          set -Eeuo pipefail
+          body=$(mktemp)
+          trap 'rm -f -- "$body"' EXIT
+          for i in 1 2 3 4 5 6; do
+            curl -fsSL --max-time 25 https://vesta-cosmetics.ir/ -o "$body"
+            if grep -Fq '<meta name="enamad" content="295900360" />' "$body"; then echo 'Canonical homepage verified'; exit 0; fi
+            sleep 5
+          done
+          echo 'Canonical page still served from upstream cache'; exit 1
