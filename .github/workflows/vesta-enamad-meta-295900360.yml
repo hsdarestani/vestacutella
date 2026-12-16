@@ -1,0 +1,53 @@
+name: Vesta eNAMAD meta verification
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-enamad-meta-295900360.yml'
+permissions:
+  contents: read
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Install homepage-only eNAMAD verification tag
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$HOST" && test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          docker exec vc-vesta sh -ec 'test -f /var/www/html/wp-load.php; mkdir -p /var/www/html/wp-content/mu-plugins'
+          docker exec -i vc-vesta sh -ec 'p=/var/www/html/wp-content/mu-plugins/vesta-enamad-295900360.php; test ! -e "$p" && test ! -L "$p"; umask 022; tmp=$(mktemp /var/www/html/wp-content/mu-plugins/.enamad.XXXXXXXX); trap '\''rm -f "$tmp"'\'' EXIT; cat > "$tmp"; php -l "$tmp"; chmod 644 "$tmp"; mv -n "$tmp" "$p"' <<'PHP'
+          <?php
+          /** Plugin Name: Vesta eNAMAD verification */
+          add_action('wp_head', static function () {
+              if (is_front_page()) {
+                  echo '<meta name="enamad" content="295900360" />' . "\n";
+              }
+          }, 1);
+          PHP
+          REMOTE
+      - name: Check public homepage HTML
+        run: |
+          set -Eeuo pipefail
+          body=$(mktemp)
+          trap 'rm -f -- "$body"' EXIT
+          curl -fsSL --max-time 30 --retry 2 https://vesta-cosmetics.ir/ -o "$body"
+          if grep -Fq '<meta name="enamad" content="295900360" />' "$body"; then
+            echo 'Verified eNAMAD meta tag on public homepage.'
+          else
+            echo 'Public homepage may be cached; checking cache-busting URL.'
+            curl -fsSL --max-time 30 'https://vesta-cosmetics.ir/?enamad_verify=295900360' -o "$body"
+            grep -Fq '<meta name="enamad" content="295900360" />' "$body"
+            echo 'Meta tag verified on cache-busting URL only; plain homepage needs cache refresh.'
+            exit 1
+          fi
