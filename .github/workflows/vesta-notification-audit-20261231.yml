@@ -1,0 +1,57 @@
+name: Vesta current SMTP and bot connectivity audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-notification-audit-20261231.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Read-only transport and scheduler health
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 193.177.242.64
+          test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          echo "cron_active=$(systemctl is-active cron || true)"
+          echo "available_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo)"
+          df -Pk /srv/backups | tail -1
+          echo "wp_cron_config_present=$(test -s /etc/cron.d/vestacutella-wp-cron && echo yes || echo no)"
+          echo "wp_cron_error_count_last_100=$(tail -100 /var/log/vesta-wp-cron-errors.log 2>/dev/null | grep -cE 'timeout|failed|error|curl:' || true)"
+          timeout 45 docker exec -i vc-vesta php -d display_errors=0 -d log_errors=0 <<'PHP'
+          <?php
+          require '/var/www/html/wp-load.php';
+          $o=get_option('wp_mail_smtp',[]); $c=$o['smtp']??[];
+          if (($c['host']??'')==='server135s.irwebspace.com' && !empty($c['user']) && !empty($c['pass']) && class_exists('\\WPMailSMTP\\Helpers\\Crypto')) {
+              $pw=\WPMailSMTP\Helpers\Crypto::decrypt($c['pass']);
+              if (is_string($pw) && $pw!=='') {
+                  $m=new \PHPMailer\PHPMailer\PHPMailer(true); $m->isSMTP(); $m->Host=$c['host'];
+                  $m->Port=587; $m->SMTPSecure='tls'; $m->SMTPAutoTLS=true; $m->SMTPAuth=true;
+                  $m->Username=$c['user']; $m->Password=$pw; $m->Timeout=9; $m->SMTPDebug=0;
+                  $m->SMTPOptions=['ssl'=>['verify_peer'=>true,'verify_peer_name'=>true,'allow_self_signed'=>false]];
+                  try { echo 'SMTP_587_AUTH='.($m->smtpConnect()?'success':'failure')."\n"; $m->smtpClose(); }
+                  catch (\Throwable $e) { $s=strtolower($e->getMessage()); echo 'SMTP_587_AUTH=failure category='.(strpos($s,'auth')!==false?'auth':(strpos($s,'certificate')!==false?'tls':'connection'))."\n"; }
+              } else echo "SMTP_DECRYPT_FAILED\n";
+          } else echo "SMTP_CONFIG_UNEXPECTED\n";
+          $token=trim((string)get_option('onftb_setting_token',''));
+          if (preg_match('/^[0-9]{6,}:[a-zA-Z0-9_-]{25,}$/D',$token)) {
+            $t=microtime(true); $r=wp_remote_get('https://api.telegram.org/bot'.$token.'/getMe',['timeout'=>12,'redirection'=>0]);
+            $ms=(int)((microtime(true)-$t)*1000); $code=is_wp_error($r)?0:(int)wp_remote_retrieve_response_code($r);
+            $body=is_wp_error($r)?[]:json_decode(wp_remote_retrieve_body($r),true);
+            echo 'TELEGRAM_GETME_HTTP='.$code.' elapsed_ms='.$ms.' correct_bot='.(strtolower($body['result']['username']??'')==='vestaordersbot'?'yes':'no')."\n";
+          } else echo "TELEGRAM_TOKEN_NOT_CONFIGURED\n";
+          PHP
+          REMOTE
