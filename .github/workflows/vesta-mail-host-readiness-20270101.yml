@@ -1,0 +1,42 @@
+name: Vesta mail host readiness (read-only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-mail-host-readiness-20270101.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Check mail host capacity, ports and reverse DNS
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 193.177.242.64
+          test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          echo '=== Capacity ==='
+          df -Pk / /srv/backups | awk 'NR==1 || NR>1{print $2,$3,$4,$5,$6}'
+          awk '/MemAvailable|MemTotal/{print}' /proc/meminfo
+          echo '=== Mail listener ports ==='
+          ss -ltnH | awk '$4 ~ /:(25|465|587|993|143)$/ {print $4}'
+          echo '=== Existing SMTP/IMAP packages ==='
+          dpkg-query -W -f='${Package} ${Status}\n' postfix dovecot-core opendkim exim4-daemon-light 2>/dev/null | grep 'install ok installed' || true
+          echo '=== Public IP reverse DNS ==='
+          getent hosts 193.177.242.64 || true
+          echo '=== Direct outgoing TCP 25 connectivity (no mail sent) ==='
+          timeout 8 bash -c '</dev/tcp/gmail-smtp-in.l.google.com/25' && echo SMTP25_REACHABLE || echo SMTP25_UNREACHABLE
+          echo '=== Last host cron error modification time ==='
+          stat -c '%y' /var/log/vesta-wp-cron-errors.log || true
+          REMOTE
