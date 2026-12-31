@@ -1,0 +1,54 @@
+name: Vesta post-repair queue verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-notification-postrepair-20261231.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Verify queue progress and classify fatal errors (read-only)
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 193.177.242.64
+          test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          date -u +'%FT%TZ'
+          echo '=== Last cron HTTP error time ==='
+          stat -c '%y' /var/log/vesta-wp-cron-errors.log
+          echo '=== Current cron HTTP error categories ==='
+          tail -10 /var/log/vesta-wp-cron-errors.log | grep -oE 'returned error: [0-9]{3}' | sort | uniq -c || true
+          echo '=== PHP/application log categories over last 5 minutes ==='
+          docker logs --since 5m vc-vesta 2>&1 | awk 'BEGIN{IGNORECASE=1} /crashed|marked as crashed/{a++} /PHP Fatal|Uncaught/{b++} /wp-cron.php.* 500 /{c++} /wp-cron.php.* 200 /{d++} END{printf "crashed=%d fatal=%d cron_500=%d cron_200=%d\n",a,b,c,d}'
+          timeout 45 docker exec -i vc-vesta php -d display_errors=0 -d log_errors=0 <<'PHP'
+          <?php
+          require '/var/www/html/wp-load.php';
+          global $wpdb;
+          $t=$wpdb->prefix.'actionscheduler_actions';
+          $wpdb->suppress_errors(true);
+          $check=$wpdb->get_results("CHECK TABLE `$t` QUICK",ARRAY_A);
+          foreach($check?:[] as $r) echo 'table_check='.$r['Msg_type'].':'.$r['Msg_text']."\n";
+          $rows=$wpdb->get_results("SELECT status,COUNT(*) n,MAX(last_attempt_gmt) latest FROM `$t` GROUP BY status",ARRAY_A);
+          foreach($rows?:[] as $r) echo 'status='.json_encode($r)."\n";
+          $rows=$wpdb->get_results("SELECT hook,status,COUNT(*) n FROM `$t` WHERE status IN ('pending','in-progress') AND scheduled_date_gmt<UTC_TIMESTAMP() GROUP BY hook,status ORDER BY n DESC LIMIT 20",ARRAY_A);
+          foreach($rows?:[] as $r) echo 'due='.json_encode($r)."\n";
+          $rows=$wpdb->get_results("SELECT hook,COUNT(*) n,MAX(last_attempt_gmt) latest FROM `$t` WHERE status='complete' AND last_attempt_gmt>UTC_TIMESTAMP()-INTERVAL 15 MINUTE GROUP BY hook ORDER BY n DESC LIMIT 20",ARRAY_A);
+          foreach($rows?:[] as $r) echo 'recent_complete='.json_encode($r)."\n";
+          $cron=_get_cron_array(); $now=time();
+          foreach($cron?:[] as $ts=>$events) { if($ts>$now) break; foreach($events as $hook=>$entry) if(preg_match('/telegram|onftb|action_scheduler|stock|notification/i',$hook)) echo 'wp_cron_due='.$hook.' overdue_seconds='.($now-$ts)."\n"; }
+          echo 'db_query_error='.($wpdb->last_error?'yes':'no')."\n";
+          PHP
+          REMOTE
