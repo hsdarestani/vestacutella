@@ -1,0 +1,52 @@
+name: Vesta Telegram configured chat smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-telegram-configured-chat-smoke-20270101.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Verify bot and send one non-order test to configured notification chat
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 193.177.242.64
+          test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          timeout 45 docker exec -i vc-vesta php -d display_errors=0 -d log_errors=0 <<'PHP'
+          <?php
+          require '/var/www/html/wp-load.php';
+          $token=trim((string)get_option('onftb_setting_token',''));
+          $raw=get_option('onftb_setting_chatid','');
+          if(!is_scalar($raw) || !preg_match('/^[0-9]{6,}:[a-zA-Z0-9_-]{25,}$/D',$token)) {echo "CONFIG_INVALID; no send\n";exit(2);}
+          $chats=array_values(array_unique(array_filter(array_map('trim',explode(',',(string)$raw)))));
+          if(count($chats)<1 || count($chats)>5){echo "CONFIG_COUNT_INVALID; no send\n";exit(2);}
+          foreach($chats as $c) if(!preg_match('/^-?[0-9]{5,20}$/D',$c)){echo "CONFIG_CHAT_INVALID; no send\n";exit(2);}
+          $chat=$chats[0]; echo 'configured_destinations='.count($chats)."\n";
+          $base='https://api.telegram.org/bot'.$token.'/';
+          $res=wp_remote_get($base.'getMe',['timeout'=>10,'redirection'=>0]);
+          $data=is_wp_error($res)?[]:json_decode(wp_remote_retrieve_body($res),true);
+          if(strtolower($data['result']['username']??'')!=='vestaordersbot'){echo "BOT_IDENTITY_UNVERIFIED; no send\n";exit(3);}
+          if(!add_option('vesta_telegram_smoke_20270101_once',time(),'','no')){echo "SMOKE_ALREADY_ATTEMPTED; no duplicate\n";exit(4);}
+          $start=microtime(true);
+          $res=wp_remote_post($base.'sendMessage',['timeout'=>12,'redirection'=>0,'body'=>['chat_id'=>$chat,'text'=>'تست سلامت ربات وستا ✅ این پیام آزمایشی است و مربوط به سفارش یا موجودی واقعی نیست.']]);
+          $ms=(int)((microtime(true)-$start)*1000);
+          $status=is_wp_error($res)?0:(int)wp_remote_retrieve_response_code($res);
+          $data=is_wp_error($res)?[]:json_decode(wp_remote_retrieve_body($res),true);
+          echo 'TELEGRAM_TEST_HTTP='.$status.' accepted='.(($data['ok']??false)?'yes':'no').' elapsed_ms='.$ms."\n";
+          exit(($data['ok']??false)?0:5);
+          PHP
+          REMOTE
