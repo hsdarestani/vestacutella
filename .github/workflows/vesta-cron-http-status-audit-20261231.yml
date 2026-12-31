@@ -1,0 +1,39 @@
+name: Vesta cron HTTP status audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vesta-cron-http-status-audit-20261231.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - name: Classify recent HTTP errors without executing cron
+        env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 193.177.242.64
+          test -n "$SSHPASS"
+          known_hosts=$(mktemp)
+          trap 'rm -f -- "$known_hosts"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$known_hosts"
+          sshpass -e ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$known_hosts" -o GlobalKnownHostsFile=/dev/null "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          echo '=== HTTP failure codes for last 100 cron failures ==='
+          tail -100 /var/log/vesta-wp-cron-errors.log | grep -oE 'returned error: [0-9]{3}' | sort | uniq -c || true
+          echo '=== Cron log freshness ==='
+          stat -c '%y' /var/log/vesta-wp-cron-errors.log
+          echo '=== Vesta cron transport ==='
+          if grep -q 'vesta-wp-cron.lock.*curl' /etc/cron.d/vestacutella-wp-cron; then echo VESTA_CRON_HTTP=yes; else echo VESTA_CRON_HTTP=no; fi
+          echo '=== Nginx explicit cron directives (sanitized) ==='
+          docker exec vc-nginx nginx -T 2>/dev/null | awk '/wp-cron\.php/ {if ($0 ~ /location/) print "wp_cron_location_present"; if ($0 ~ /deny/) print "wp_cron_deny_present"; if ($0 ~ /return 403/) print "wp_cron_403_present"}' || true
+          echo '=== Recent origin access log cron status ==='
+          docker logs --tail 3000 vc-nginx 2>&1 | awk '/ (GET|POST|HEAD) \/wp-cron\.php/ {if(match($0,/HTTP\/[0-9.]+" [0-9]{3}/)){code=substr($0,RSTART+RLENGTH-3,3);n[code]++}} END{for(c in n)print "status=" c,"count=" n[c]}'
+          REMOTE
