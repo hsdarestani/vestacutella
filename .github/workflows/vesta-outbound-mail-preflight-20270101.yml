@@ -1,0 +1,34 @@
+name: Vesta outbound mail preflight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vesta-outbound-mail-preflight-20270101.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 193.177.242.64
+          k=$(mktemp); trap 'rm -f "$k"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$k"
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$k" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          getent hosts 193.177.242.64
+          getent ahostsv4 outbound.vesta-cosmetics.ir | head -1
+          cat /etc/os-release | grep -E '^(ID|VERSION_ID)='
+          ss -ltnH | awk '$4 ~ /:(25|465|587|2525|8891)$/ {print $4}'
+          docker network inspect vestacutella-backend --format '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{end}}'
+          docker inspect vc-vesta --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}'
+          dpkg-query -W -f='${Package} ${Status}\n' postfix dovecot-core opendkim exim4-daemon-light 2>/dev/null | grep 'install ok installed' || true
+          df -Pk / | tail -1
+          timeout 8 bash -c '</dev/tcp/gmail-smtp-in.l.google.com/25' && echo SMTP25_REACHABLE || echo SMTP25_UNREACHABLE
+          REMOTE
