@@ -1,0 +1,146 @@
+name: Vesta outbound mail - prepare private SMTP
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vesta-outbound-mail-stage-20270102.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+      - env:
+          HOST: ${{ secrets.HOST }}
+          SSHPASS: ${{ secrets.PASS }}
+        run: |
+          set -Eeuo pipefail
+          test "$HOST" = 193.177.242.64
+          k=$(mktemp); trap 'rm -f "$k"' EXIT
+          printf '%s %s\n' "$HOST" 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMepyPq2JoyC+n31wd8tBhN707fXYGqkIc0VOaAAbcIC' > "$k"
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$k" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 "root@$HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          exec 9>/run/lock/vesta-outbound-mail.lock
+          flock -n 9
+          test "$(getent hosts 193.177.242.64 | awk '{print $2}' | head -1)" = outbound.vesta-cosmetics.ir
+          getent ahostsv4 outbound.vesta-cosmetics.ir | grep -q '^193\.177\.242\.64 '
+          test "$(df -Pk / | awk 'END{print $4}')" -ge 4194304
+          test "$(docker inspect -f '{{.State.Running}}' vc-vesta)" = true
+          root=/srv/vestacutella/runtime/vesta-mail
+          mkdir -p "$root/dkim" "$root/build"
+          chmod 700 "$root" "$root/dkim"
+          if ! test -s "$root/dkim/private.pem"; then
+            openssl genrsa -out "$root/dkim/private.pem" 2048 2>/dev/null
+            chmod 600 "$root/dkim/private.pem"
+          fi
+          openssl pkey -in "$root/dkim/private.pem" -check -noout >/dev/null
+          if docker container inspect vc-vesta-mail >/dev/null 2>&1; then
+            test "$(docker inspect -f '{{.State.Running}}' vc-vesta-mail)" = true
+            test "$(docker inspect -f '{{index .Config.Labels "org.vesta.mail.purpose"}}' vc-vesta-mail)" = outbound-only
+          else
+            if docker network inspect vesta-mail-private >/dev/null 2>&1 || docker network inspect vesta-mail-egress >/dev/null 2>&1; then echo EXISTING_NETWORK_NEEDS_REVIEW; exit 31; fi
+            python3 - <<'PY'
+          import ipaddress, json, subprocess
+          target=ipaddress.ip_network('172.30.251.0/29')
+          for route in json.loads(subprocess.check_output(['ip','-j','route'])):
+              dst=route.get('dst','default')
+              if dst=='default': continue
+              if target.overlaps(ipaddress.ip_network(dst,strict=False)):
+                  raise SystemExit('PRIVATE_SUBNET_OVERLAP')
+          PY
+            cat > "$root/build/Dockerfile" <<'DOCKER'
+          FROM debian:bookworm-slim
+          RUN printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d && chmod +x /usr/sbin/policy-rc.d && echo outbound.vesta-cosmetics.ir >/etc/mailname && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postfix opendkim opendkim-tools ca-certificates && rm -rf /var/lib/apt/lists/* /usr/sbin/policy-rc.d
+          COPY entrypoint.sh /usr/local/bin/vesta-mail-entrypoint
+          RUN chmod 755 /usr/local/bin/vesta-mail-entrypoint
+          ENTRYPOINT ["/usr/local/bin/vesta-mail-entrypoint"]
+          DOCKER
+            cat > "$root/build/entrypoint.sh" <<'ENTRY'
+          #!/bin/sh
+          set -eu
+          umask 077
+          install -d -o opendkim -g opendkim -m 750 /run/opendkim
+          install -o opendkim -g opendkim -m 600 /run/vesta-dkim-secret/private.pem /run/opendkim/private.pem
+          printf '127.0.0.1\n172.30.251.2\n' >/etc/opendkim/TrustedHosts
+          cat >/etc/opendkim.conf <<'DKIM'
+          Syslog no
+          UMask 007
+          UserID opendkim:opendkim
+          Socket inet:8891@127.0.0.1
+          PidFile /run/opendkim/opendkim.pid
+          Mode s
+          Canonicalization relaxed/relaxed
+          Domain vesta-cosmetics.ir
+          Selector vesta202701
+          KeyFile /run/opendkim/private.pem
+          InternalHosts /etc/opendkim/TrustedHosts
+          ExternalIgnoreList /etc/opendkim/TrustedHosts
+          OversignHeaders From
+          DKIM
+          printf 'orders@vesta-cosmetics.ir OK\n' >/etc/postfix/vesta-senders
+          postmap /etc/postfix/vesta-senders
+          postconf -e 'myhostname = outbound.vesta-cosmetics.ir' 'mydomain = vesta-cosmetics.ir' 'myorigin = $mydomain' 'mydestination =' 'relay_domains =' 'inet_protocols = ipv4' 'inet_interfaces = all' 'mynetworks = 172.30.251.2/32' 'smtpd_client_restrictions = permit_mynetworks, reject' 'smtpd_relay_restrictions = permit_mynetworks, reject' 'smtpd_sender_restrictions = check_sender_access hash:/etc/postfix/vesta-senders, reject' 'smtpd_helo_required = yes' 'smtp_helo_name = $myhostname' 'smtp_tls_security_level = may' 'smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt' 'smtp_tls_loglevel = 1' 'smtpd_tls_security_level = none' 'smtpd_sasl_auth_enable = no' 'milter_protocol = 6' 'smtpd_milters = inet:127.0.0.1:8891' 'non_smtpd_milters = inet:127.0.0.1:8891' 'milter_default_action = tempfail' 'maillog_file = /dev/stdout' 'message_size_limit = 15728640' 'smtpd_recipient_limit = 25' 'smtpd_client_message_rate_limit = 60' 'smtp_destination_concurrency_limit = 2' 'smtp_destination_rate_delay = 1s' 'maximal_queue_lifetime = 3d' 'bounce_queue_lifetime = 1d' 'disable_vrfy_command = yes'
+          # Default service is replaced with the private listener. No public socket.
+          postconf -M# 'smtp/inet'
+          postconf -M '172.30.251.3:25/inet=172.30.251.3:25 inet n - n - - smtpd'
+          opendkim -n -x /etc/opendkim.conf
+          postfix check
+          opendkim -f -x /etc/opendkim.conf &
+          dkim_pid=$!
+          sleep 1
+          kill -0 "$dkim_pid"
+          postfix start-fg &
+          mail_pid=$!
+          trap 'postfix stop >/dev/null 2>&1 || true; kill "$dkim_pid" "$mail_pid" 2>/dev/null || true; wait || true; exit 0' TERM INT
+          while kill -0 "$dkim_pid" 2>/dev/null && kill -0 "$mail_pid" 2>/dev/null; do sleep 2; done
+          postfix stop >/dev/null 2>&1 || true
+          kill "$dkim_pid" "$mail_pid" 2>/dev/null || true
+          exit 1
+          ENTRY
+            docker build --pull -t vesta-outbound-mail:20270102 "$root/build"
+            created_private=0; created_egress=0; created_container=0; attached=0
+            rollback() {
+              rc=$?
+              if test "$rc" -ne 0; then
+                if test "$created_container" = 1; then docker rm -f vc-vesta-mail >/dev/null 2>&1 || true; fi
+                if test "$attached" = 1; then docker network disconnect vesta-mail-private vc-vesta >/dev/null 2>&1 || true; fi
+                if test "$created_private" = 1; then docker network rm vesta-mail-private >/dev/null 2>&1 || true; fi
+                if test "$created_egress" = 1; then docker network rm vesta-mail-egress >/dev/null 2>&1 || true; fi
+              fi
+            }
+            trap rollback EXIT
+            docker network create --internal --subnet 172.30.251.0/29 --gateway 172.30.251.1 vesta-mail-private >/dev/null
+            created_private=1
+            docker network create vesta-mail-egress >/dev/null
+            created_egress=1
+            docker network connect --ip 172.30.251.2 vesta-mail-private vc-vesta
+            attached=1
+            docker volume create vesta-outbound-mail-queue >/dev/null
+            docker create --name vc-vesta-mail --label org.vesta.mail.purpose=outbound-only --restart unless-stopped --init --memory 256m --cpus 0.5 --pids-limit 128 --log-opt max-size=10m --log-opt max-file=3 --network vesta-mail-egress --mount type=bind,src="$root/dkim",dst=/run/vesta-dkim-secret,readonly --mount type=volume,src=vesta-outbound-mail-queue,dst=/var/spool/postfix vesta-outbound-mail:20270102 >/dev/null
+            created_container=1
+            docker network connect --ip 172.30.251.3 vesta-mail-private vc-vesta-mail
+            docker start vc-vesta-mail >/dev/null
+            ready=0
+            for i in $(seq 1 25); do
+              if docker exec vc-vesta php -r '$s=@fsockopen("172.30.251.3",25,$e,$m,2); if(!$s)exit(1); stream_set_timeout($s,2);$l=fgets($s);fwrite($s,"QUIT\r\n");fclose($s);exit(strpos($l,"220 ")===0?0:1);'; then ready=1; break; fi
+              sleep 2
+            done
+            if test "$ready" != 1; then docker logs --tail 30 vc-vesta-mail 2>&1 | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/[redacted]/g'; exit 33; fi
+          fi
+          bindings=$(docker inspect -f '{{json .HostConfig.PortBindings}}' vc-vesta-mail); test "$bindings" = '{}' || test "$bindings" = null
+          docker exec vc-vesta-mail postfix check
+          docker exec vc-vesta-mail postconf -M | grep '^172\.30\.251\.3:25 '
+          docker exec vc-vesta php -r '$s=@fsockopen("172.30.251.3",25,$e,$m,3); if(!$s)exit(1); stream_set_timeout($s,3); $l=fgets($s); fwrite($s,"EHLO vesta-wordpress.local\r\n"); do{$l2=fgets($s);}while($l2 && substr($l2,3,1)==="-"); fwrite($s,"MAIL FROM:<orders@vesta-cosmetics.ir>\r\n"); $m=fgets($s); fwrite($s,"RCPT TO:<hsdf7rb@gmail.com>\r\n"); $r=fgets($s); fwrite($s,"RSET\r\nQUIT\r\n");fclose($s); echo "SMTP_PREFLIGHT=".substr($m,0,3)."/".substr($r,0,3)."\n";exit(substr($r,0,3)==="250"?0:1);'
+          echo "DKIM_PUBLIC=$(openssl pkey -in "$root/dkim/private.pem" -pubout -outform DER | base64 -w0)"
+          echo "PRIVATE_SMTP_READY_NO_MESSAGES_SENT"
+          docker inspect vc-vesta --format 'COMPOSE_FILES={{index .Config.Labels "com.docker.compose.project.config_files"}}'
+          timeout 30 docker exec -i vc-vesta php -d display_errors=0 -d log_errors=0 <<'PHP'
+          <?php
+          require '/var/www/html/wp-load.php';
+          $o=get_option('wp_mail_smtp',[]); $c=$o['smtp']??[]; $m=$o['mail']??[];
+          echo 'WP_MAILER='.($m['mailer']??'unknown').' host='.($c['host']??'unset').' port='.($c['port']??'unset').' encryption='.($c['encryption']??'unset').' configured_from='.($m['from_email']??'unset')."\n";
+          PHP
+          REMOTE
